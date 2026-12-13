@@ -77,11 +77,11 @@ function context({ pitch = 24, band = 10, tilt = 0, paper = true } = {}) {
     aiScanEditingImages: false, receiptScanChanged() {}, aiOrientationSession: null, aiOrientationBusy: false, aiCropState: null, aiScanBusy: false,
     aiScanDocuments: [], aiScanResponse: null, aiScanEvaluation: null, aiScanError: '', aiScanProgressText: '', aiScanRunId: 1,
     aiScanAutoRotationNote: '', aiScanAttemptCount: 0,
-    $: node, setTimeout() {}, refreshScanHost() {}, yotvataInvalidatePhotoDoc() {}, receiptDeliveryCredits: [], deliveryCreditOpenPage() { return false; }, deliveryCreditInvalidate() {}, saveReceiptDraft() {}, renderReceiving() {},
+    $: node, setTimeout() {}, refreshScanHost() {}, yotvataInvalidatePhotoDoc() {}, saveReceiptDraft() {}, renderReceiving() {},
     showToast: message => { c.lastToast = message; },
     aiReadFile: async () => 'source', aiLoadImage: async url => { assert.ok(images.has(url), url); return images.get(url); },
     aiEnhanceDocumentPixels: () => false,
-    AI_INVOICE_MAX_SIDE: MAX_SIDE, AI_CROP_PROXY_SIDE: PROXY, AI_CREDIT_MAX_PIXELS: Math.round(MAX_SIDE * MAX_SIDE * 0.75), AI_CREDIT_MAX_LONG_SIDE: 4096,
+    AI_INVOICE_MAX_SIDE: MAX_SIDE, AI_CROP_PROXY_SIDE: PROXY,
     AI_SPLIT_MIN_PITCH: MIN_PITCH, AI_SPLIT_MAX_PARTS: constant('AI_SPLIT_MAX_PARTS'), AI_SPLIT_MIN_SOURCE_GAIN: constant('AI_SPLIT_MIN_SOURCE_GAIN'), AI_SPLIT_GAP_INK: constant('AI_SPLIT_GAP_INK'), AI_SPLIT_GAP_DEPTH: constant('AI_SPLIT_GAP_DEPTH'), AI_SPLIT_GAP_CLEAN: constant('AI_SPLIT_GAP_CLEAN'),
     AI_SPLIT_MAX_TILT: MAX_TILT, AI_SPLIT_TILT_STEP: constant('AI_SPLIT_TILT_STEP'), AI_SPLIT_TILT_PEAK: constant('AI_SPLIT_TILT_PEAK'),
     Uint8ClampedArray, Uint8Array, Uint32Array, Float32Array, Float64Array,
@@ -237,7 +237,7 @@ test('a short receipt, a receipt wider than tall, a photo without paper and the 
   assert.ok(!Array.isArray(none)); assert.equal(none.cropInfo.reason, 'no_text');
   const full = await context({ pitch: 24 }).c.aiCompressInvoiceImage({ name: 'long.jpg' }, true);
   assert.ok(!Array.isArray(full)); assert.equal(full.cropInfo.reason, 'full_image');
-  const noSplit = await context({ pitch: 24 }).c.aiCompressInvoiceImage({ name: 'long.jpg' }, false, undefined, true);
+  const noSplit = await context({ pitch: 24 }).c.aiCompressInvoiceImage({ name: 'long.jpg' }, false, true);
   assert.ok(!Array.isArray(noSplit)); assert.equal(noSplit.cropInfo.reason, 'cropped'); assert.equal(noSplit.cropInfo.splitReason, undefined);
   // רווח לבן שלא נמצא (שורות דפוס כמעט רצופות — רווח של פיקסל אחד ב-24) — צילום אחד, והסיבה נרשמת.
   const solid = await context({ pitch: 24, band: 23 }).c.aiCompressInvoiceImage({ name: 'solid.jpg' });

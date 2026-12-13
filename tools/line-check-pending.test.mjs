@@ -621,11 +621,11 @@ test('12. בדיקה שסומנו בה שורות אינה מוחלפת כשהת
   await q.release();
 });
 
-test('13. הגרסה עלתה ל-430, כולל הכותרת וה-service worker; "סריקת מוצרים" אינה נבחרת עוד בשום מסך', () => {
+test('13. הגרסה עלתה ל-431, כולל הכותרת וה-service worker; "סריקת מוצרים" אינה נבחרת עוד בשום מסך', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /const APP_VERSION = '430'/);
-  assert.match(html, /<title>הזמנות יטבתה - v430 /); assert.match(html, /id="verBadge"[^>]*>v430 /);
-  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v430/);
+  assert.match(html, /const APP_VERSION = '431'/);
+  assert.match(html, /<title>הזמנות יטבתה - v431 /); assert.match(html, /id="verBadge"[^>]*>v431 /);
+  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v431/);
   assert.doesNotMatch(html, /data-role="rc-count-by-scan"|מעבר לקליטה בסריקת מוצרים<|>התחל קליטת מוצרים</);
 });
 

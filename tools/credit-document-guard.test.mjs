@@ -1,6 +1,6 @@
 // v394: a driver's credit photographed with the regular document buttons ("+ תעודה נוספת מהנהג / הספק")
 // is recognised and STOPPED with one clear message; nothing is moved automatically. The worker removes it
-// in «בדוק צילומים» and photographs it with the green button, or types the delivery note's own anchors.
+// in «בדוק צילומים» and records the amount on the saved receipt.
 // These tests run the complete app module (receipt-scan-harness); only fetch, timers, image preparation and
 // the Firebase boundary are faked. Synthetic data only, no network, no paid calls. The last two tests hand
 // the app's own request body to the REAL companion service in-process (as credit-service-contract.test.mjs),
@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runtime, reply } from './receipt-scan-harness.mjs';
-import { creditInvoiceData, verifiedCredit } from './credit-verified-fixture.mjs';
+import { creditInvoiceData } from './credit-verified-fixture.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function flush(c, rounds = 30) {
@@ -24,13 +24,9 @@ const page = name => 'data:image/jpeg;base64,' + Buffer.from(name).toString('bas
 const INVOICE = page('INVOICE'), SLIP = page('SLIP');
 const TITLE = 'ביטול מכירה חלקי ת.משלוח';
 const MESSAGE = (n, title = null) => 'תעודה ' + n + ' נראית כמו תעודת זיכוי' + (title ? ' («' + title + '»)' : '') +
-  ' — הסר אותה מהתעודות (בדוק צילומים) וצלם אותה בכפתור הירוק «יש תעודת זיכוי? צלם כאן».';
-const ATTACH_MESSAGE = (n, title = null) => 'תעודה ' + n + ' נראית כמו תעודת זיכוי' + (title ? ' («' + title + '»)' : '') +
   ' — הסר אותה מהתעודות (בדוק צילומים). את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».';
-const MINUS_TOAST = 'סכום עם מינוס הוא תעודת זיכוי — אל תקליד אותו כתעודה. זיכוי מהנהג מצלמים בכפתור הירוק.';
-const MINUS_ATTACH_TOAST = 'סכום עם מינוס הוא תעודת זיכוי — אל תקליד אותו כתעודה. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».';
+const MINUS_TOAST = 'סכום עם מינוס הוא תעודת זיכוי — אל תקליד אותו כתעודה. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».';
 const FINISH_BLOCKED = 'קודם צלם את התעודה או הקלד את הסכום';
-const AUTO_TOAST = 'הזיכוי צורף ✓';
 const health = version => ({ ok: true, keyConfigured: true, photoFirst: true, serviceVersion: version, scanResume: true, creditDocuments: true,
   ...(version >= 151 ? { documentTypeDetection: true } : {}) });
 
@@ -74,9 +70,8 @@ function slip(data, version, { minus = true, title = TITLE, subtotals = null, ty
   return answer(typed(doc, version, { subtotals: s, types: [[type, title], [type, title]] }), version);
 }
 
-// A scripted scan service: the invoice photo and the slip photo get their own answers; the green button's
-// credit body gets a verified credit.
-function service(c, version, { invoice, slip: slipAnswer, credit = null }) {
+// A slip photographed by mistake is sent only in ordinary invoice mode.
+function service(c, version, { invoice, slip: slipAnswer }) {
   const log = [];
   c.context.fetch = async (url, options = {}) => {
     if (String(url).endsWith('/health')) { log.push({ kind: 'health' }); return reply(health(version)); }
@@ -84,7 +79,7 @@ function service(c, version, { invoice, slip: slipAnswer, credit = null }) {
     const body = JSON.parse(options.body);
     const photo = body.documents ? body.documents[0].pages[0] : null;
     log.push({ kind: body.resume ? 'resume' : 'full', body, credit: body.documentKind === 'credit', photo });
-    if (body.documentKind === 'credit') return reply(credit);
+    assert.equal('documentKind' in body, false);
     return reply(structuredClone(photo === SLIP ? slipAnswer : invoice));
   };
   return { log, uploads: photo => log.filter(e => e.kind === 'full' && (!photo || e.photo === photo)) };
@@ -275,9 +270,9 @@ test('an invoice with a return row under a positive subtotal keeps its v393 prob
   }
 });
 
-test('the way out: remove the slip in «בדוק צילומים» — the delivery note is adopted without a second paid read; the slip through the green button is read as a credit and attached', async () => {
+test('remove the slip without paying for the delivery note again or uploading the slip as a credit', async () => {
   const { c, data, opened } = setup();
-  const s = service(c, 151, { invoice: deliveryNote(data, 151), slip: slip(data, 151), credit: verifiedCredit(data, { number: '22230011' }) });
+  const s = service(c, 151, { invoice: deliveryNote(data, 151), slip: slip(data, 151) });
   await start(c);
   assertStopped(c, MESSAGE(2, TITLE));
   await c.click('rc-photo-repair');
@@ -288,39 +283,9 @@ test('the way out: remove the slip in «בדוק צילומים» — the delive
   assert.equal(c.run('receiptPaperScanState'), 'ok');
   assert.deepEqual(json(c, 'receiptNotes'), [{ amount: 93.8, units: 16 }]);
   assert.equal(s.uploads(INVOICE).length, 1, 'the delivery note was read once, in all');
-  // The green button on the receiving screen.
-  await c.click('delivery-credit-add');
-  const id = c.run('receiptDeliveryCredits.at(-1).id');
-  assert.equal(opened.at(-1), 'creditCam_' + id);
-  c.events.get('app:change')({ target: { dataset: { role: 'delivery-credit-file', id }, files: [{ name: 'slip.jpg' }], value: 'x' } });
-  await flush(c, 5);
-  assert.match(c.node('aiOrientationConfirm').innerHTML, /אשר וקרא את הזיכוי/);
-  c.events.get('aiOrientationConfirm:click')({ type: 'click', target: c.node('aiOrientationConfirm') });
-  await flush(c);
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'confirmed', c.run('receiptDeliveryCredits[0].error'));
-  assert.equal(c.run('receiptDeliveryCredits[0].autoConfirmed'), true);
-  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 1);
-  const creditBody = s.log.find(e => e.credit).body;
-  assert.equal('detectDocumentType' in creditBody, false, 'a credit body never asks for the document type');
-  assert.equal(s.uploads().length, 3, 'delivery note, slip as a document (once), slip as a credit');
-  // 9 milk counted: 1 milk and 6 coffee are missing; the credit covers them.
-  c.run(`receiptList = [{ productId: 'milk', name: 'חלב בדיקה', barcode: '7290000000008', qty: 9 }]; receiptDupConfirmed = true; priceAuditSetDate(0, '2026-09-15'); saveReceiptDraft();
-    finishReceipt(); aiApplyInvoiceResult(); saveReconciledReceipt({ skipChecked: true });`);
-  const p = json(c, 'pendingReceipt');
-  assert.ok(p); assert.equal(p.status, 'ok'); assert.equal(p.ex, 45);
-  assert.deepEqual(p.shortCreditNotes.map(n => [n.number, n.amount]), [['22230011', 48.8]]);
-});
-
-test('the message names the green button as it is shown: another credit, and the 4-credit limit', () => {
-  const { c } = setup();
-  const slipDoc = { subtotalExVat: -48.8, rows: [] };
-  c.context.slipDoc = slipDoc;
-  c.run(`receiptDeliveryCredits = [{ id: 'credit-a', status: 'confirmed', pages: [] }]`);
-  assert.equal(c.run('yotvataCreditDocumentProblem(slipDoc, 1)'),
-    'תעודה 2 נראית כמו תעודת זיכוי — הסר אותה מהתעודות (בדוק צילומים) וצלם אותה בכפתור הירוק «צלם תעודת זיכוי נוספת».');
-  c.run(`receiptDeliveryCredits = ['a','b','c','d'].map(id => ({ id: 'credit-' + id, status: 'confirmed', pages: [] }))`);
-  assert.equal(c.run('yotvataCreditDocumentProblem(slipDoc, 1)'),
-    'תעודה 2 נראית כמו תעודת זיכוי — הסר אותה מהתעודות (בדוק צילומים). כבר צורפו לקליטה 4 זיכויים, וזה המקסימום.');
+  assert.doesNotMatch(c.node('app').innerHTML, /delivery-credit-add|צלם תעודת זיכוי/);
+  assert.equal(s.uploads().length, 2);
+  assert.equal(opened.length, 0);
 });
 
 test('attach mode (paper for a saved receipt): the message does not point to a green button that is not there', async () => {
@@ -329,7 +294,7 @@ test('attach mode (paper for a saved receipt): the message does not point to a g
   service(c, 151, { invoice: deliveryNote(data, 151), slip: slip(data, 151) });
   await start(c);
   assert.equal(c.run('receiptPaperScanState'), 'failed');
-  assert.deepEqual(json(c, 'receiptPaperScanProblems'), [ATTACH_MESSAGE(2, TITLE)]);
+  assert.deepEqual(json(c, 'receiptPaperScanProblems'), [MESSAGE(2, TITLE)]);
 });
 
 // ---- typed anchors ----
@@ -347,7 +312,7 @@ test('a typed amount or units with a minus is refused and kept for correction (n
       amount.value = a; units.value = u;
       await c.click('rc-note-add');
       assert.deepEqual(json(c, 'receiptNotes'), [], a + ' / ' + u + ' is not added');
-      assert.equal(c.toasts.at(-1), attach ? MINUS_ATTACH_TOAST : MINUS_TOAST);
+      assert.equal(c.toasts.at(-1), MINUS_TOAST);
       assert.equal(amount.value, a); assert.equal(units.value, u);
     }
     amount.value = '93.80'; units.value = '16';
@@ -391,14 +356,7 @@ test('typed anchors, read at the comparison (classic path): the credit message c
 });
 
 // ---- the request bodies ----
-test('credit bodies and resume bodies carry no detectDocumentType', async () => {
-  const { c, data } = setup();
-  const s = service(c, 151, { invoice: deliveryNote(data, 151), credit: verifiedCredit(data) });
-  c.run(`receiptDeliveryCredits.push({ id: 'credit-1', status: 'capture', pageCount: 1, pages: [{ dataUrl: '${SLIP}', orientationConfirmed: true }] });`);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true);
-  const body = s.log.find(e => e.credit).body;
-  assert.equal(body.documentKind, 'credit');
-  assert.equal('detectDocumentType' in body, false);
+test('invoice uploads request document detection, resume sends just the key', async () => {
   // A dropped invoice upload is collected by its key: the resume body is only the key (as scan-transport.test.mjs).
   const r = setup();
   r.c.context.setTimeout = (fn, ms) => { if ((Number(ms) || 0) < 10000) setImmediate(fn); return 0; };

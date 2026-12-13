@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runtime, fixture } from './receipt-scan-harness.mjs';
-import { verifiedCredit } from './credit-verified-fixture.mjs';
+import { addLegacyCredit, verifiedCredit } from './credit-verified-fixture.mjs';
 
 const json = (c, expression) => JSON.parse(c.run('JSON.stringify(' + expression + ')'));
 const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -55,13 +55,7 @@ async function photoReceipt({ milk = 36, credit = [['coffee', 6, 43.8]], storage
     receiptList=[{productId:'milk',name:'חלב בדיקה',barcode:'7290000000008',qty:milkCount}];
     recomputeNoteTotal();restoreDraftScan(paperFixture);aiScanFromDraft=true;receiptPaperScanState='ok';priceAuditSetDate(0,'2026-09-15');
     showConfirm=(title,text,label,fn)=>fn();saveReceiptDraft();`);
-  // The driver's credit, read exactly as the automatic trigger reads it (one faked read).
-  const original = data.paper;
-  data.paper = verifiedCredit(data, { rows: credit });
-  c.run(`receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,
-    pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  assert.equal(await c.run(`deliveryCreditRead('credit-1')`), true, c.toasts.join('\n'));
-  data.paper = original;
+  addLegacyCredit(c, verifiedCredit(data, { rows: credit }), { confirmed: true });
   assert.equal(c.run(`receiptDeliveryCredits[0].status`), 'confirmed');
   return c;
 }
@@ -101,7 +95,7 @@ test('field shape: an untouched comparison is rebuilt from the corrected count, 
   assert.equal(p.lines.find(l => l.productId === 'milk').noteQty, undefined, 'no "חויב בתעודה 36"');
   assert.deepEqual(p.lines.filter(l => l.noteQty != null).map(l => [l.productId, l.qty, l.noteQty]), [['coffee', 0, 6]], 'only the credited coffee differs from the paper');
   assert.equal(p.shortCreditNotes.length, 1);
-  assert.equal(c.requests.filter(r => r.url.endsWith('/scan')).length, 1, 'only the credit read; the invoice paper is reused');
+  assert.equal(c.requests.filter(r => r.url.endsWith('/scan')).length, 0, 'both saved papers are reused');
 });
 
 test('a draft that already holds a stale copy (saved before v393) still shows the closing credit as closed', async () => {

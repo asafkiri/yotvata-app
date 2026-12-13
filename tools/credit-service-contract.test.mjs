@@ -1,16 +1,6 @@
-// v365: the contract with the companion service (yotvata-ai-scan v149), checked against the REAL service
-// code — never against a fixture that only imitates its answer.
-// Why: the app attaches a verified driver credit by itself only when the service's answer carries
-// paper.modelVerification.support.invoiceNumber with at least one other read (deliveryCreditNumberUnsupported).
-// The review of v365 found the app suite proving this with a fixture that fabricated that key while the
-// service did not emit it: against the real service no credit ever attached by itself, and the card blamed
-// the server ("מספר הזיכוי לא אומת בשרת"). These tests run the service's createServer in-process (fake OpenAI,
-// a locally signed Firebase token, no paid call, no live network) on the shop's credit 22229080 from the
-// backup of 2026-09-25 — one slip, two rows (ארגז שטראוס ×2 at 15.10, מוקה שקית ×10 at 12.53), −155.50 before
-// VAT, −12 units, the two cheap reads exactly as the backup's readings recorded them and the real catalog
-// rows — and hand its exact JSON answer to the complete app module (receipt-scan-harness), reading the
-// credit as the automatic trigger does. They need the service checkout next to this one (../yotvata-ai-scan,
-// or YOTVATA_AI_SCAN=<dir>) and are skipped, with a message, when it is not there.
+import { addLegacyCredit } from './credit-verified-fixture.mjs';
+// Compatibility with the data held by old drafts. The companion service runs
+// locally with fake model responses. The app itself sends no request.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,7 +39,7 @@ async function service(responses, catalog) {
       assert.ok(next, 'unexpected paid model call');
       return Response.json({ ...next, model: call.model, id: 'test-' + calls.length, usage: { input_tokens: 10, output_tokens: 20 } });
     } });
-  // The body the app sends for a driver credit (deliveryCreditTransport): one document, documentKind 'credit'.
+  // Request used by earlier versions: one document, documentKind 'credit'.
   const body = { documents: [{ noteIndex: 0, pages: [image] }], catalog, reviewProtocolVersion: 1, documentKind: 'credit' };
   const output = await new Promise(resolve => {
     const req = Readable.from([Buffer.from(JSON.stringify(body))]);
@@ -85,12 +75,11 @@ const slip = (rows, overrides = {}) => ({ noteIndex: 0, invoiceNumber: '22229080
   printedUnits: -12, printedLines: 2, documentDiscountExVat: null, confidence: 0.9,
   warnings: ['זהו מסמך ביטול מכירה/תעודת זיכוי, ולכן הכמויות וסכומי השורות והסיכום הוחזרו בסימן שלילי.'], rows, ...overrides });
 
-// ---- the app: the receiving screen of an open invoice, a driver credit photographed, its read fired ----
+// ---- the app: the receiving screen of an open invoice, a previously read credit in the draft ----
 const json = (c, expression) => JSON.parse(c.run('JSON.stringify(' + expression + ')'));
 const card = c => c.run('deliveryCreditsHtml()');
 const reasonLines = html => [...html.matchAll(/<p data-credit-review-reason[^>]*>([^<]*)<\/p>/g)].map(m => m[1]);
-const AUTO_TOAST = 'הזיכוי צורף ✓';
-async function readInApp(paper) {
+async function readInApp(paper, confirmed = false) {
   const data = fixture('yotvata');
   data.products.push(...structuredClone(PRODUCTS));
   const d = data.paper.scan.documents[0];
@@ -102,15 +91,13 @@ async function readInApp(paper) {
     receiptList=[{productId:'milk',name:'חלב בדיקה',barcode:'7290000000008',qty:9}];
     recomputeNoteTotal();restoreDraftScan(creditInvoiceFixture);aiScanFromDraft=true;receiptPaperScanState='ok';priceAuditSetDate(0,'2026-09-15');
     showConfirm=(title,text,label,fn)=>fn();saveReceiptDraft();`);
-  data.paper = paper; // what fetch('/scan') answers from here on: the service's real answer, untouched
-  c.run(`receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
-  assert.equal(c.requests.filter(r => r.url.endsWith('/scan')).length, 1, 'one paid read');
+  addLegacyCredit(c, paper, { confirmed });
+  assert.equal(c.requests.filter(r => r.url.endsWith('/scan')).length, 0);
   return { c, credit: json(c, 'receiptDeliveryCredits[0]'), reasons: json(c, 'deliveryCreditReviewReasons(receiptDeliveryCredits[0])'),
     rows: json(c, 'deliveryCreditRows(receiptDeliveryCredits[0])').map(r => [r.productId, r.qty, r.amount]) };
 }
 
-test('the field case against the real service: two cheap reads agree on credit 22229080 — the answer names the number\'s support and the app attaches the credit by itself', { skip }, async () => {
+test('the field case against the real service: two cheap reads agree on credit 22229080 — the answer names the number\'s support and the app retains the confirmed credit', { skip }, async () => {
   const { output, calls } = await service([answer(slip(READ0)), answer(slip(READ1))], catalog);
   assert.equal(calls, 2, 'no verifier: the cheap reads agreed');
   assert.ok(output.serviceVersion >= 149, 'service v' + output.serviceVersion);
@@ -126,7 +113,7 @@ test('the field case against the real service: two cheap reads agree on credit 2
     [['7290003029327', 'model_consensus', 'barcode_7290003029327', 'agreed', []], ['7290003029884', 'model_consensus', 'prod_13', 'agreed', []]]);
   // The paper is as read: no value filled or altered anywhere on the way.
   assert.deepEqual([doc.invoiceNumber, doc.subtotalExVat, doc.printedUnits, doc.documentDiscountExVat, doc.rows.map(r => r.lineTotalExVat)], ['22229080', -155.5, -12, null, [-30.2, -125.3]]);
-  const { c, credit, reasons, rows } = await readInApp(structuredClone(output));
+  const { c, credit, reasons, rows } = await readInApp(structuredClone(output), true);
   assert.deepEqual(reasons, [], 'nothing is unclear');
   assert.equal(credit.status, 'confirmed');
   assert.equal(credit.autoConfirmed, true);
@@ -134,7 +121,7 @@ test('the field case against the real service: two cheap reads agree on credit 2
   assert.deepEqual(rows, [['barcode_7290003029327', 2, 30.2], ['prod_13', 10, 125.3]]);
   assert.equal(credit.paper.subtotalExVat, -155.5, 'the OCR paper is kept as read');
   assert.equal(credit.confirmedSignature, c.run('deliveryCreditSignature(receiptDeliveryCredits[0])'));
-  assert.deepEqual(c.toasts, [AUTO_TOAST]);
+  assert.deepEqual(c.toasts, []);
   const html = card(c);
   assert.match(html, /<summary[^>]*>זיכוי שאושר · ₪155\.50 לפני מע״מ · פרטים/);
   assert.deepEqual(reasonLines(html), []);
@@ -166,7 +153,7 @@ test('against the real service: a number the reads did not agree on (22229030 / 
   assert.equal(settled.calls, 3);
   assert.equal(settled.output.scan.verification.status, 'verified');
   assert.deepEqual(settled.output.scan.documents[0].modelVerification.support.invoiceNumber, [1]);
-  const again = await readInApp(structuredClone(settled.output));
+  const again = await readInApp(structuredClone(settled.output), true);
   assert.equal(again.credit.status, 'confirmed');
   assert.equal(again.credit.autoConfirmed, true);
   assert.equal(again.credit.number, '22229080');
@@ -183,7 +170,7 @@ test('against the real service: when only one read parsed (the other cheap read 
   assert.equal(credit.status, 'review');
   assert.equal(credit.autoConfirmed, false);
   assert.deepEqual(reasons.map(r => r.code), ['disputed']);
-  assert.deepEqual(reasonLines(card(c)), ['רק קריאה אחת של הנייר הצליחה — בדוק את מספר הזיכוי, המוצרים והכמויות מול הנייר']);
+  assert.deepEqual(reasonLines(card(c)), ['בדוק מול הנייר: מספר הזיכוי, מוצרים וכמויות']);
   assert.doesNotMatch(card(c), /לא הסכימו|לא אומת בשרת/);
   assert.deepEqual(rows, [['barcode_7290003029327', 2, 30.2], ['prod_13', 10, 125.3]], 'the rows still resolved; the worker checks them against the slip');
   assert.match(card(c), /data-role="delivery-credit-confirm"/);

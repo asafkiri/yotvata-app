@@ -257,11 +257,11 @@ test('7. הכרטיס שמעל המצלמה — בלי "בטל סימון"; אח
   assert.doesNotMatch(card, /data-line-clear|בטל סימון/);
 });
 
-test('8. הגרסה עלתה ל-430, כולל ה-service worker', () => {
+test('8. הגרסה עלתה ל-431, כולל ה-service worker', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /const APP_VERSION = '430'/);
+  assert.match(html, /const APP_VERSION = '431'/);
   assert.match(html, /APP_VERSION_LABEL = 'v' \+ APP_VERSION \+ '_line_clear'/);
-  assert.match(html, /<title>הזמנות יטבתה - v430 מוצר לא מזוהה<\/title>/);
-  assert.match(html, /id="verBadge"[^>]*>v430 מוצר לא מזוהה</);
-  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v430/);
+  assert.match(html, /<title>הזמנות יטבתה - v431 קליטת סחורה<\/title>/);
+  assert.match(html, /id="verBadge"[^>]*>v431 קליטת סחורה</);
+  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v431/);
 });

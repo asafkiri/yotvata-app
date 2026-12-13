@@ -1,16 +1,16 @@
+import { addLegacyCredit } from './credit-verified-fixture.mjs';
 // v364: the paid scan transport — resume by key, warm-up, one paid upload at a
-// time — and the driver-credit read that rides on it. Runs the complete app
+// time. Runs the complete app
 // module (receipt-scan-harness); only fetch, timers and the Firebase boundary
 // are faked. No network, no paid calls.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runtime, fixture, reply, fakeCloud } from './receipt-scan-harness.mjs';
+import { runtime, fixture, reply } from './receipt-scan-harness.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async (n = 40) => { for (let i = 0; i < n; i++) await tick(); };
 const json = (c, expression) => JSON.parse(c.run('JSON.stringify(' + expression + ')'));
 const INVOICE_PAGE = "{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}";
-const CREDIT_PAGE = "{dataUrl:'data:image/jpeg;base64,Q1JFRElU',orientationConfirmed:true}";
 const KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
 // /health as served by v147 (deployed) and v148 (resume protocol).
@@ -68,7 +68,6 @@ function creditPaper(data, { qty = 6, amount = 43.8, vat, total, barcode = '7290
       totalInclVat: total === undefined ? cents(sign * amount * 1.18) : total,
       printedUnits: qty, printedLines: 1, rows: [raw] }] } };
 }
-const addCredit = (c, id = 'credit-1') => c.run(`receiptDeliveryCredits.push({id:${JSON.stringify(id)},status:'capture',pageCount:1,pages:[${CREDIT_PAGE}]})`);
 
 test('v148: a dropped connection is resumed by the same key; one paid upload, the result is collected', async () => {
   const { c, data } = invoiceRuntime();
@@ -254,64 +253,17 @@ test('existing service error mappings survive the new transport', async () => {
   }
 });
 
-test('one paid upload at a time: a credit read waits for the invoice document in flight, then runs', async () => {
+test('a retired credit request is refused before upload, even while an invoice is being read', async () => {
   const { c, data } = invoiceRuntime();
-  const credit = creditPaper(data); let releaseInvoice;
-  const s = service(c, { version: 147, answer: req => req.credit ? reply(credit)
-    : new Promise(resolve => { releaseInvoice = () => resolve(reply(data.paper)); }) });
-  const invoice = c.run('yotvataStartPaperScan()');
+  let release;
+  const s = service(c, { answer: () => new Promise(resolve => { release = () => resolve(reply(data.paper)); }) });
+  const reading = c.run('yotvataStartPaperScan()');
   await settle();
+  await assert.rejects(c.run("aiRequestSingleDocScan('fixture', aiScanDocuments[0].pages, {}, {documentKind:'credit'})"), /תעודות משלוח בלבד/);
   assert.deepEqual(s.kinds(), ['health', 'full']);
-  addCredit(c);
-  const read = c.run("deliveryCreditRead('credit-1')");
-  await settle();
-  assert.deepEqual(s.kinds(), ['health', 'full'], 'nothing of the credit (not even its warm-up) while the invoice upload is open');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'reading');
-  assert.equal(c.run('receiptDeliveryCredits[0].waiting'), true, 'the card can say the credit is queued');
-  assert.equal(c.run('aiScanProgressText'), 'קורא תעודה 1 מתוך 1…');
-  releaseInvoice();
-  assert.equal(await read, true);
-  await invoice;
-  assert.deepEqual(s.kinds(), ['health', 'full', 'health', 'full:credit'], 'the credit warms its own connection right before its upload');
-  assert.equal(s.stats.maxActive, 1, 'no overlapping /scan');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
-  assert.equal(c.run('receiptDeliveryCredits[0].waiting'), false);
+  release(); await reading;
   assert.equal(c.run('receiptPaperScanState'), 'ok');
-  const body = s.log.at(-1).body;
-  assert.equal(body.documentKind, 'credit');
-  assert.equal('detectDocumentType' in body, false, 'v394: a credit body never asks for the document type');
-  assert.match(body.scanKey, KEY);
-  assert.equal(body.documents[0].expectedSubtotalExVat, null);
-  assert.equal(body.documents[0].expectedUnits, null);
-  assert.deepEqual(body.documents[0].pages, ['data:image/jpeg;base64,Q1JFRElU']);
-  assert.equal(JSON.stringify(json(c, 'deliveryCreditSnapshot()')).includes('waiting'), false, 'queue state is not saved in the draft');
-});
-
-test('an invoice document queued behind a running credit says so, never overlaps it, and honours cancellation', async () => {
-  for (const cancel of [false, true]) {
-    const { c, data } = invoiceRuntime();
-    const credit = creditPaper(data); let releaseCredit;
-    const s = service(c, { version: 147, answer: req => req.credit
-      ? new Promise(resolve => { releaseCredit = () => resolve(reply(credit)); }) : reply(data.paper) });
-    addCredit(c);
-    const read = c.run("deliveryCreditRead('credit-1')");
-    await settle();
-    assert.deepEqual(s.kinds(), ['health', 'full:credit']);
-    const invoice = c.run('yotvataStartPaperScan()');
-    await settle();
-    assert.deepEqual(s.kinds(), ['health', 'full:credit', 'health']);
-    assert.equal(c.run('aiScanProgressText'), 'קורא תעודה 1 מתוך 1… · ממתין לסיום קריאת הזיכוי…');
-    if (cancel) c.run('yotvataResetPhotoReceipt(); aiScanBusy = false;');
-    releaseCredit();
-    await read; await invoice; await settle();
-    assert.equal(s.stats.maxActive, 1);
-    if (cancel) assert.deepEqual(s.kinds(), ['health', 'full:credit', 'health'], 'a cancelled receipt never uploads after waiting');
-    else {
-      assert.deepEqual(s.kinds(), ['health', 'full:credit', 'health', 'full']);
-      assert.equal(c.run('receiptPaperScanState'), 'ok');
-      assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
-    }
-  }
+  assert.deepEqual(s.kinds(), ['health', 'full']);
 });
 
 test('warm-up retries the free GET, and a dead connection is explained in Hebrew before any paid upload', async () => {
@@ -342,13 +294,6 @@ test('warm-up retries the free GET, and a dead connection is explained in Hebrew
     const error = await c.run('aiScanPrepareConnection().then(() => null, e => ({ message: e.message, network: e.networkFailure, detail: e.detail }))');
     assert.equal(error.network, true);
     assert.match(error.detail, /Load failed/);
-    // The same failure on a credit read is a network error on the card, with the detail kept apart.
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
-    const card = json(c, 'receiptDeliveryCredits[0]');
-    assert.equal(card.status, 'error'); assert.equal(card.errorKind, 'network');
-    assert.equal(card.error, 'שירות הקריאה לא זמין כרגע. בדוק שיש קליטה ונסה שוב.');
-    assert.match(card.errorDetail, /Load failed/);
     assert.equal(s.log.filter(e => e.kind !== 'health').length, 0);
   }
   {
@@ -368,39 +313,6 @@ test('warm-up retries the free GET, and a dead connection is explained in Hebrew
   }
 });
 
-// v364: a credit read queued between two invoice documents warms its own
-// connection. When that warm-up fails, the invoice document queued behind it must
-// keep the automatic collection the run's own /health promised (scanResume).
-for (const [label, failedHealth] of [
-  ['no reception on every GET', () => { throw new TypeError('Load failed'); }],
-  ['a 503 on every GET', () => reply({ ok: false, error: 'unavailable' }, 503)]
-]) test('a failed credit warm-up (' + label + ') keeps scanResume for the invoice document queued behind it', async () => {
-  const { c } = invoiceRuntime();
-  c.run("aiScanDocuments.push({noteIndex:1, amount:null, units:null, pages:[{dataUrl:'data:image/jpeg;base64,U0VDT05E',orientationConfirmed:true}]})");
-  let releaseFirst;
-  const s = service(c, { version: 148, healthAnswer: n => n === 1 ? reply(health(148)) : failedHealth(),
-    answer: (req, i) => {
-      if (i === 0) return new Promise(resolve => { releaseFirst = () => resolve(reply(fixture('yotvata').paper)); });
-      if (req.kind === 'full') throw new TypeError('Load failed'); // document 2: the connection drops
-      return reply(fixture('yotvata').paper); // ...and is collected by key
-    } });
-  const invoice = c.run('yotvataStartPaperScan()');
-  await settle();
-  assert.deepEqual(s.kinds(), ['health', 'full']);
-  addCredit(c);
-  const read = c.run("deliveryCreditRead('credit-1')");
-  await settle();
-  releaseFirst();
-  assert.equal(await read, false);
-  await invoice; await settle();
-  assert.deepEqual(s.kinds(), ['health', 'full', 'health', 'health', 'health', 'full', 'resume'], 'document 2 is collected, not lost');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'error');
-  assert.equal(c.run('receiptDeliveryCredits[0].errorKind'), label.startsWith('no reception') ? 'network' : 'service');
-  assert.equal(c.run('receiptPaperScanState'), 'ok', problems(c));
-  assert.equal(c.run('aiScanServiceStatus.scanResume'), true, 'the last good answer is kept');
-  assert.equal(new Set(s.log.filter(e => e.body).slice(1).map(e => e.body.scanKey)).size, 1);
-});
-
 test('a successful /health still replaces the kept answer: a service rolled back to v147 turns resume off', async () => {
   const { c } = invoiceRuntime();
   let version = 148;
@@ -415,51 +327,11 @@ test('a successful /health still replaces the kept answer: a service rolled back
   assert.equal(c.run('aiScanServiceStatus.scanResume'), undefined);
 });
 
-test('credit reconnect text goes to the credit card only; the invoice banner is never written by a credit read', async () => {
-  const { c, data } = invoiceRuntime();
-  const credit = creditPaper(data); let failCredit, seen = null;
-  const s = service(c, { version: 148, answer: req => {
-    if (req.credit) return new Promise((resolve, reject) => { failCredit = () => reject(new TypeError('Load failed')); });
-    if (req.kind === 'resume') {
-      seen = { banner: c.run('aiScanProgressText'), credit: c.run('receiptDeliveryCredits[0].progress') };
-      return reply(credit);
-    }
-    return reply(data.paper);
-  } });
-  addCredit(c);
-  const read = c.run("deliveryCreditRead('credit-1')");
-  await settle();
-  const invoice = c.run('yotvataStartPaperScan()');
-  await settle();
-  const banner = 'קורא תעודה 1 מתוך 1… · ממתין לסיום קריאת הזיכוי…';
-  assert.equal(c.run('aiScanProgressText'), banner);
-  failCredit();
-  assert.equal(await read, true);
-  await invoice;
-  assert.deepEqual(s.kinds(), ['health', 'full:credit', 'health', 'resume', 'full']);
-  assert.equal(seen.banner, banner, 'the credit retry never touched aiScanProgressText');
-  assert.match(seen.credit, /החיבור נפל, מתחבר מחדש/);
-  assert.equal(c.run('receiptDeliveryCredits[0].progress'), '');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
-  assert.equal(c.run('receiptPaperScanState'), 'ok');
-});
-
-test('a credit and an invoice with the same photo never share a resume key', async () => {
-  const { c } = invoiceRuntime();
-  c.run('aiScanCutKeys.clear()');
-  const pages = JSON.stringify([{ dataUrl: 'data:image/jpeg;base64,U0FNRQ==' }]);
-  const invoice = c.run(`aiScanPagesFingerprint(${pages}, { amount: null, units: null })`);
-  const credit = c.run(`aiScanPagesFingerprint(${pages}, { amount: null, units: null }, 'credit')`);
-  assert.notEqual(invoice, credit);
-});
-
 test('an EAN-8 credit row resolves to its single catalog product; a wrong check digit does not', async () => {
   const data = fixture('yotvata');
   data.products.push({ id: 'gum', name: 'מסטיק בדיקה', barcode: '96385074', price: 2 });
   const c = runtime('yotvata', { data });
-  service(c, { version: 147, answer: () => reply(creditPaper(data, { barcode: '96385074', description: 'מסטיק', qty: 2, amount: 4 })) });
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
+  addLegacyCredit(c, creditPaper(data, { barcode: '96385074', description: 'מסטיק', qty: 2, amount: 4 }));
   const row = json(c, 'deliveryCreditRows(receiptDeliveryCredits[0])')[0];
   assert.equal(row.productId, 'gum'); assert.equal(row.name, 'מסטיק בדיקה');
   assert.equal(row.qty, 2); assert.equal(row.amount, 4);
@@ -479,45 +351,10 @@ for (const [label, options, accepted] of [
   ['a positive paper (an invoice, not a credit)', { sign: 1, vat: 7.88, total: 51.68 }, false]
 ]) test('credit paper check: ' + label, async () => {
   const data = fixture('yotvata'); const c = runtime('yotvata', { data });
-  service(c, { version: 147, answer: () => reply(creditPaper(data, options)) });
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), accepted);
-  const card = json(c, 'receiptDeliveryCredits[0]');
-  if (accepted) { assert.equal(card.status, 'review'); assert.equal(card.paper.subtotalExVat, -43.8); }
-  else {
-    assert.equal(card.status, 'error'); assert.equal(card.errorKind, 'paper'); assert.equal(card.paper, null);
-    assert.match(card.error, options.sign === 1 ? /לא נקרא סכום זיכוי שלילי/ : /לפני ואחרי מע״מ אינם תואמים/);
-  }
-});
-
-test('a 1:5 credit slip keeps ~715×3580 pixels; the same photo as an invoice page stays 370×1850', async () => {
-  const c = runtime('yotvata');
-  c.context.document.createElement = () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, drawImage() {},
-    translate() {}, rotate() {}, getImageData: () => ({ data: new Uint8ClampedArray(4) }), putImageData() {} }) });
-  c.run(`aiReadFile = async () => 'source'; aiLoadImage = async () => ({ naturalWidth: 1000, naturalHeight: 5000 });
-    aiDetectPaperRegion = () => null; aiEnhanceDocumentPixels = () => false;
-    aiCanvasToInvoiceJpeg = canvas => ({ dataUrl: 'data:image/jpeg;base64,' + btoa(canvas.width + 'x' + canvas.height), bytes: 1 });
-    receiptDeliveryCredits = [{ id: 'credit-1', status: 'capture', pages: [], pageCount: 0 }];
-    aiScanDocuments = [{ noteIndex: 0, amount: null, units: null, pages: [] }];`);
-  const size = expression => c.run(`atob(${expression}.dataUrl.split(',')[1])`).split('x').map(Number);
-  assert.equal(await c.run("deliveryCreditAddFiles('credit-1', [{ name: 'slip.jpg' }])"), true);
-  const [w, h] = size('receiptDeliveryCredits[0].pages[0]');
-  assert.ok(w >= 710 && w <= 720 && h >= 3570 && h <= 3590, 'credit ' + w + 'x' + h);
-  assert.ok(w * h <= Math.round(1850 * 1850 * .75) * 1.002);
-  assert.equal(c.run('receiptDeliveryCredits[0].pages[0].maxPixels'), c.run('AI_CREDIT_MAX_PIXELS'));
-  await c.run("aiAddInvoiceFiles(0, [{ name: 'invoice.jpg' }])");
-  assert.deepEqual(size('aiScanDocuments[0].pages[0]'), [370, 1850]);
-  assert.equal(c.run("'maxPixels' in aiScanDocuments[0].pages[0]"), false);
-});
-
-test('paid credit read stays on this phone and reload uses its result without another upload', async () => {
- const cloud=fakeCloud(),data=fixture('yotvata'),c=runtime('yotvata',{data,cloud}),other=runtime('yotvata',{data,cloud});let release;
- service(c,{version:147,answer:()=>new Promise(resolve=>{release=()=>resolve(reply(creditPaper(data)));})});
- c.run("receiptOpened=true;receiptList=[{productId:'milk',name:'בדיקה',qty:3}];saveReceiptDraft()");addCredit(c);const read=c.run("deliveryCreditRead('credit-1')");await settle();await cloud.tick();assert.equal(typeof release,'function');
- assert.equal(other.run('receiptDeliveryCredits.length'),0);assert.equal(c.run('receiptList[0].qty'),3);
- release();assert.equal(await read,true);assert.equal(c.run('receiptDeliveryCredits[0].status'),'review');
- const reloaded=runtime('yotvata',{data,cloud,storage:new Map(c.storage)});
- assert.equal(reloaded.run('receiptDeliveryCredits[0].status'),'review');assert.equal(reloaded.run('receiptList[0].qty'),3);assert.equal(reloaded.requests.length,0);assert.equal(other.requests.length,0);
+  addLegacyCredit(c, creditPaper(data, options));
+  const problem = c.run('deliveryCreditPaperCheck(receiptDeliveryCredits[0].paper, 1)');
+  assert.equal(!problem, accepted);
+  if (!accepted) assert.match(problem, options.sign === 1 ? /לא נקרא סכום זיכוי שלילי/ : /לפני ואחרי מע״מ אינם תואמים/);
 });
 
 // Firebase 11: getIdToken() hands back the cached token until 30 s before it
@@ -540,7 +377,7 @@ function firebaseClock(c, { cachedLeft = 5 * 60 } = {}) {
 }
 
 test('v148: a resume after a long screen lock goes out with a fresh token and collects the paid read', async () => {
-  const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
+  const { c, data } = invoiceRuntime();
   const clock = firebaseClock(c);
   const jobs = new Map(), log = []; let cut = true;
   c.context.fetch = async (url, options = {}) => {
@@ -550,51 +387,24 @@ test('v148: a resume after a long screen lock goes out with a fresh token and co
     if (!clock.valid(token)) { log.push(kind + ':401'); return reply({ ok: false, error: 'invalid_auth' }, 401); }
     log.push(kind + ':' + token);
     if (body.resume) return reply(jobs.get(body.scanKey) || { ok: false, error: 'resume_unknown' });
-    jobs.set(body.scanKey, creditPaper(data)); // paid: the job keeps running on the server
+    jobs.set(body.scanKey, data.paper); // paid: the job keeps running on the server
     if (cut) { cut = false; c.context.document.visibilityState = 'hidden'; throw new TypeError('Load failed'); } // the phone locks
     return reply(jobs.get(body.scanKey));
   };
-  addCredit(c);
-  const read = c.run("deliveryCreditRead('credit-1')");
+  const read = c.run("yotvataStartPaperScan()");
   await settle();
   assert.deepEqual(log, ['health', 'full:cached'], 'nothing is sent while the phone is locked');
   clock.now = 10 * 60; // unlocked ten minutes later: the token taken before the upload has expired
   c.context.document.visibilityState = 'visible'; c.events.get('visibilitychange')();
-  assert.equal(await read, true, c.run('receiptDeliveryCredits[0].error'));
+  await read;
   assert.deepEqual(log, ['health', 'full:cached', 'resume:fresh-1'], 'the collection carries a token taken after the lock');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
+  assert.equal(c.run('receiptPaperScanState'), 'ok');
   assert.equal(log.filter(e => e.startsWith('full')).length, 1, 'paid once');
   assert.equal(c.run('aiScanCutKeys.size'), 0);
 });
 
-test('a credit queued behind a long invoice read uploads with a token taken after the wait', async () => {
-  const { c, data } = invoiceRuntime();
-  const clock = firebaseClock(c, { cachedLeft: 2 * 60 });
-  const log = []; let releaseInvoice;
-  c.context.fetch = async (url, options = {}) => {
-    if (String(url).endsWith('/health')) { log.push('health'); return reply(health(147)); }
-    const body = JSON.parse(options.body), token = options.headers.Authorization.slice(7);
-    const kind = body.documentKind || 'invoice';
-    if (!clock.valid(token)) { log.push(kind + ':401'); return reply({ ok: false, error: 'invalid_auth' }, 401); }
-    log.push(kind + ':' + token);
-    if (body.documentKind === 'credit') return reply(creditPaper(data));
-    return new Promise(resolve => { releaseInvoice = () => resolve(reply(data.paper)); });
-  };
-  const invoice = c.run('yotvataStartPaperScan()');
-  await settle();
-  addCredit(c);
-  const read = c.run("deliveryCreditRead('credit-1')");
-  await settle();
-  clock.now = 5 * 60; // the invoice read takes minutes; the token the credit took before queueing expires
-  releaseInvoice();
-  assert.equal(await read, true, c.run('receiptDeliveryCredits[0].error'));
-  await invoice;
-  assert.deepEqual(log, ['health', 'invoice:cached', 'health', 'credit:fresh-1']);
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
-});
-
 test('a collection refused on sign-in keeps the key; "נסה שוב" collects the paid read without paying again', async () => {
-  const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
+  const { c, data } = invoiceRuntime();
   const jobs = new Map(), log = []; let cut = true, refuse = true;
   c.context.fetch = async (url, options = {}) => {
     if (String(url).endsWith('/health')) { log.push('health'); return reply(health(148)); }
@@ -603,16 +413,17 @@ test('a collection refused on sign-in keeps the key; "נסה שוב" collects th
       if (refuse) { log.push('resume:401'); return reply({ ok: false, error: 'invalid_auth' }, 401); }
       log.push('resume'); return reply(jobs.get(body.scanKey) || { ok: false, error: 'resume_unknown' });
     }
-    log.push('full'); jobs.set(body.scanKey, creditPaper(data));
+    log.push('full'); jobs.set(body.scanKey, data.paper);
     if (cut) { cut = false; throw new TypeError('Load failed'); }
     return reply(jobs.get(body.scanKey));
   };
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
+  await c.run('yotvataStartPaperScan()');
+  assert.equal(c.run('receiptPaperScanState'), 'failed');
   assert.deepEqual(log, ['health', 'full', 'resume:401', 'resume:401'], 'one more collection with a renewed token, never a new upload');
   assert.equal(c.run('aiScanCutKeys.size'), 1, 'a sign-in refusal says nothing about the read: its key is kept');
   refuse = false;
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
+  await c.run('yotvataStartPaperScan()');
+  assert.equal(c.run('receiptPaperScanState'), 'ok');
   assert.deepEqual(log.slice(4), ['health', 'resume']);
   assert.equal(log.filter(e => e === 'full').length, 1, 'paid once');
   assert.equal(c.run('aiScanCutKeys.size'), 0);
@@ -627,9 +438,7 @@ for (const [method, readType] of [['ambiguous', 'suffix'], ['suggested_name_mult
     const paper = creditPaper(data, { barcode: '96385074', description: 'יוגורט', qty: 2, amount: 4 });
     // e.g. only the last 8 digits of the EAN-13 were legible, and they are also another product's EAN-8.
     Object.assign(paper.scan.documents[0].rows[0], { barcode: null, barcodeObserved: '96385074', barcodeReadType: readType, barcodeMatchMethod: method });
-    service(c, { version: 148, answer: () => reply(paper) });
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
+    addLegacyCredit(c, paper);
     const row = json(c, 'deliveryCreditRows(receiptDeliveryCredits[0])')[0];
     assert.equal(row.productId, null);
     assert.equal(row.barcode, '96385074', 'the digits that were read are shown for the worker to check');
@@ -673,23 +482,6 @@ test('a cancelled receipt stops its invoice upload: the next receipt does not wa
   assert.equal(c.run('aiScanUploadQueue.length'), 0);
 });
 
-test('a removed credit stops its upload: a new credit reads at once and never says it waits for the invoice', async () => {
-  const c = runtime('yotvata', { data: fixture('yotvata') }); liveTimers(c);
-  const s = heldService(c, page => page.includes('T0xE') ? 'held:old' : 'new');
-  c.run(`receiptDeliveryCredits.push({id:'old',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,T0xE',orientationConfirmed:true}]})`);
-  const oldRead = c.run("deliveryCreditRead('old')"); await settle();
-  c.run("deliveryCreditAction('delivery-credit-remove','old')");
-  c.run(`receiptDeliveryCredits.push({id:'new',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,TkVX',orientationConfirmed:true}]})`);
-  const newRead = c.run("deliveryCreditRead('new')"); await settle();
-  assert.deepEqual(s.log, ['health', 'held:old', 'health', 'new']);
-  assert.equal(await oldRead, false);
-  await newRead;
-  assert.equal(c.run("deliveryCreditFind('new').waiting"), false);
-  assert.equal(c.run('aiScanCutKeys.size'), 0, 'a cancelled read is not a cut connection: nothing to collect');
-  s.release(); await settle();
-  assert.equal(c.run('aiScanUploadQueue.length'), 0);
-});
-
 // v364 review round 3. A full body answered 2xx whose body was then cut: the
 // service accepted the photos and is paying for the read. If a later collection
 // finds no job (another or a restarted instance, or v147 which stores nothing),
@@ -697,75 +489,21 @@ test('a removed credit stops its upload: a new credit reads at once and never sa
 const acceptedThenCut = () => ({ ok: true, status: 200,
   text: async () => { throw new TypeError('Load failed'); }, json: async () => { throw new TypeError('Load failed'); } });
 
-// v148: resume_unknown only says that this instance does not know the key. The
-// remaining automatic collections are tried (free), then the key is kept (lost),
-// and the worker's "נסה שוב" collects once and then sends the photos with the SAME
-// key: on the instance that holds the read that is free, elsewhere one read he chose.
-test('v148: a full body accepted (2xx) and then cut is never re-sent on its own after resume_unknown; the key is kept and "נסה שוב" re-sends with the same key', async () => {
-  const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
-  let full = 0;
-  const s = service(c, { version: 148, answer: req => {
-    if (req.kind === 'resume') return reply({ ok: false, error: 'resume_unknown', serviceVersion: 148 });
-    return ++full === 1 ? acceptedThenCut() : reply(creditPaper(data));
-  } });
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
-  assert.deepEqual(s.kinds(), ['health', 'full:credit', 'resume', 'resume'], 'every automatic collection is tried; no second full body');
-  assert.equal(s.log.filter(e => e.kind === 'full').length, 1, 'paid once so far');
-  const key = s.log[1].body.scanKey;
-  const card = json(c, 'receiptDeliveryCredits[0]');
-  assert.equal(card.status, 'error');
-  assert.equal(card.errorKind, 'network', 'the paid read may still be collected');
-  assert.equal(card.error, 'הקריאה הקודמת לא נמצאה בשרת. נסה שוב — הצילום יישלח שוב.');
-  assert.doesNotMatch(card.error, /[A-Za-z]/);
-  assert.match(card.errorDetail, /resume_unknown · HTTP 200 · 3 attempts/);
-  assert.deepEqual(json(c, '[...aiScanCutKeys.values()].map(({ key, accepted, lost }) => ({ key, accepted, lost }))'),
-    [{ key, accepted: true, lost: true }], 'the accepted key is kept, marked lost');
-  assert.equal(card.resume.scanKey, key, 'the credit keeps its key (for "אסוף את הקריאה" after a reload)');
-  assert.match(c.run('deliveryCreditsHtml()'), /data-role="delivery-credit-read"[^>]*class="[^"]*bg-emerald-600[^"]*">נסה שוב</);
-  // The worker's "נסה שוב": one free collection, then exactly one full body with the same key.
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
-  assert.deepEqual(s.kinds().slice(4), ['health', 'resume', 'full:credit']);
-  const fulls = s.log.filter(e => e.kind === 'full');
-  assert.equal(fulls.length, 2);
-  assert.equal(fulls[1].body.scanKey, key, 'the same key: the instance holding the paid read answers it for free');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
-  assert.equal(c.run('receiptDeliveryCredits[0].resume'), null);
-  assert.equal(c.run('aiScanCutKeys.size'), 0, 'a shown result drops the key');
-});
-
-// v147 stores nothing: the key is forgotten and "נסה שוב" is one new read with a new key.
-test('v147: a full body accepted (2xx) and then cut is never re-sent on its own after invalid_document_count; "נסה שוב" is one new read', async () => {
-  const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
-  let full = 0;
+test('a cut accepted invoice is never re-uploaded automatically to a v147 service', async () => {
+  const { c, data } = invoiceRuntime();
+  let uploads = 0;
   const s = service(c, { version: 147, answer: req => {
-    if (req.kind === 'resume') return reply({ ok: false, error: 'invalid_document_count', serviceVersion: 147 }, 400);
-    return ++full === 1 ? acceptedThenCut() : reply(creditPaper(data));
+    if (req.kind === 'resume') return reply({ ok: false, error: 'invalid_document_count' }, 400);
+    return ++uploads === 1 ? acceptedThenCut() : reply(data.paper);
   } });
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
-  // v147: one attempt; the key is remembered as accepted, and "נסה שוב" first asks to collect.
-  assert.deepEqual(s.kinds(), ['health', 'full:credit']);
-  assert.equal(c.run('[...aiScanCutKeys.values()][0].accepted'), true);
-  assert.equal(c.run('receiptDeliveryCredits[0].errorKind'), 'network');
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
-  assert.deepEqual(s.kinds(), ['health', 'full:credit', 'health', 'resume']);
-  assert.equal(s.log.filter(e => e.kind === 'full').length, 1, 'paid once so far');
-  const card = json(c, 'receiptDeliveryCredits[0]');
-  assert.equal(card.status, 'error');
-  assert.equal(card.errorKind, 'service', 'not a network error: there is nothing left to collect');
-  assert.equal(card.error, 'הקריאה הקודמת אבדה בשרת. נסה שוב — הצילום ייקרא מחדש.');
-  assert.doesNotMatch(card.error, /[A-Za-z]/);
-  assert.match(card.errorDetail, /invalid_document_count/);
-  assert.equal(c.run('aiScanCutKeys.size'), 0, 'the lost key is forgotten');
-  assert.match(c.run('deliveryCreditsHtml()'), /data-role="delivery-credit-read"[^>]*class="[^"]*bg-emerald-600[^"]*">נסה שוב</);
-  // The worker's "נסה שוב": exactly one full body, with a new key.
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
-  const fulls = s.log.filter(e => e.kind === 'full');
-  assert.equal(fulls.length, 2);
-  assert.notEqual(fulls[1].body.scanKey, fulls[0].body.scanKey);
-  assert.equal(s.log.at(-1).kind, 'full');
-  assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review');
+  await c.run('yotvataStartPaperScan()');
+  assert.deepEqual(s.kinds(), ['health', 'full']);
+  await c.run('yotvataStartPaperScan()');
+  assert.deepEqual(s.kinds(), ['health', 'full', 'health', 'resume']);
+  assert.equal(uploads, 1);
+  await c.run('yotvataStartPaperScan()');
+  assert.equal(uploads, 2);
+  assert.equal(c.run('receiptPaperScanState'), 'ok');
 });
 
 // v364: two Cloud Run instances, each with its own v148 job store (as the service
@@ -798,20 +536,20 @@ function twoInstances(c, { route, cut = () => false, read }) {
 test('two instances: the accepted read waits on A while every collection lands on B — "נסה שוב" still pays for one read in total', async () => {
   // retryOn: where the worker's "נסה שוב" collection lands (its full body, if any, lands on A).
   for (const retryOn of ['B', 'A']) {
-    const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
+    const { c, data } = invoiceRuntime();
     let automatic = true;
-    const s = twoInstances(c, { read: () => creditPaper(data), cut: i => i === 0,
+    const s = twoInstances(c, { read: () => data.paper, cut: i => i === 0,
       route: kind => kind === 'full' ? 'A' : automatic ? 'B' : retryOn });
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), false, retryOn);
+    await c.run('yotvataStartPaperScan()');
+    assert.equal(c.run('receiptPaperScanState'), 'failed', retryOn);
     assert.deepEqual(s.trail(), ['health', 'full@A', 'resume@B', 'resume@B'], retryOn);
     assert.equal(s.paid(), 1, retryOn);
     automatic = false;
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, retryOn + ': ' + c.run('receiptDeliveryCredits[0].error'));
+    await c.run('yotvataStartPaperScan()');
     assert.deepEqual(s.trail().slice(4), retryOn === 'A' ? ['health', 'resume@A'] : ['health', 'resume@B', 'full@A'], retryOn);
     assert.equal(s.paid(), 1, retryOn + ': the read A already paid for is the one shown');
     assert.equal(new Set(s.log.filter(e => e.body).map(e => e.body.scanKey)).size, 1, retryOn);
-    assert.equal(c.run('receiptDeliveryCredits[0].status'), 'review', retryOn);
+    assert.equal(c.run('receiptPaperScanState'), 'ok', retryOn);
     assert.equal(c.run('aiScanCutKeys.size'), 0, retryOn);
   }
   {
@@ -834,15 +572,15 @@ test('two instances: the accepted read waits on A while every collection lands o
 test('an upload that never got a 2xx still falls back to exactly one full re-send (same key) after resume_unknown', async () => {
   for (const [label, first] of [['fetch rejected', () => { throw new TypeError('Load failed'); }],
     ['front-end 200 never arrived (aborted)', () => { const e = new Error('The operation was aborted.'); e.name = 'AbortError'; throw e; }]]) {
-    const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
+    const { c, data } = invoiceRuntime();
     let full = 0;
     const s = service(c, { version: 148, answer: req => {
       if (req.kind === 'resume') return reply({ ok: false, error: 'resume_unknown' });
-      return ++full === 1 ? first() : reply(creditPaper(data));
+      return ++full === 1 ? first() : reply(data.paper);
     } });
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, label + ': ' + c.run('receiptDeliveryCredits[0].error'));
-    assert.deepEqual(s.kinds(), ['health', 'full:credit', 'resume', 'full:credit'], label);
+    await c.run('yotvataStartPaperScan()');
+    assert.equal(c.run('receiptPaperScanState'), 'ok', label);
+    assert.deepEqual(s.kinds(), ['health', 'full', 'resume', 'full'], label);
     assert.equal(s.keys().size, 1, label);
   }
 });
@@ -870,27 +608,6 @@ test('invoice: a document accepted and then cut, whose job is not found, is not 
 // next read would be paid again.
 test('a collection refused on sign-in says "נסה שוב", never "רענן"; a refused full upload still says "רענן"', async () => {
   {
-    const data = fixture('yotvata'); const c = runtime('yotvata', { data }); liveTimers(c);
-    let cut = true;
-    service(c, { version: 148, answer: req => {
-      if (req.kind === 'resume') return reply({ ok: false, error: 'invalid_auth' }, 401);
-      if (cut) { cut = false; throw new TypeError('Load failed'); }
-      return reply(creditPaper(data));
-    } });
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), false);
-    const card = json(c, 'receiptDeliveryCredits[0]');
-    assert.equal(card.error, 'החיבור המאובטח נכשל. נסה שוב — הקריאה שכבר נעשתה תיאסף בלי תשלום נוסף.');
-    assert.doesNotMatch(card.error, /רענן/);
-    assert.equal(card.errorKind, 'network');
-    assert.match(card.errorDetail, /invalid_auth/);
-    assert.equal(c.run('aiScanCutKeys.size'), 1);
-    const html = c.run('deliveryCreditsHtml()');
-    assert.match(html, /data-role="delivery-credit-read"[^>]*class="[^"]*bg-emerald-600[^"]*">נסה שוב</);
-    assert.doesNotMatch(html, /רענן/);
-  }
-  {
-    // The invoice banner uses the same wording.
     const { c } = invoiceRuntime();
     service(c, { version: 148, answer: req => {
       if (req.kind === 'resume') return reply({ ok: false, error: 'auth_required' }, 401);
@@ -921,9 +638,7 @@ test('a refused credit row renders an empty barcode field with the read digits a
     const data = fixture('yotvata'); const c = runtime('yotvata', { data });
     const paper = creditPaper(data, { barcode: '7290000000015' });
     Object.assign(paper.scan.documents[0].rows[0], { barcode: null, barcodeObserved: '7290000000015', barcodeMatchMethod: method });
-    service(c, { version: 148, answer: () => reply(paper) });
-    addCredit(c);
-    assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, method);
+    addLegacyCredit(c, paper);
     const html = c.run('deliveryCreditsHtml()');
     const field = html.match(/<input data-role="delivery-credit-barcode"[^>]*>/)[0];
     const rendered = field.match(/ value="([^"]*)"/)[1];
@@ -942,9 +657,7 @@ test('a refused credit row renders an empty barcode field with the read digits a
   // v365: a row the service did identify has no barcode field by default — only
   // "תקן ברקוד", which reveals the field with the read barcode in it.
   const data = fixture('yotvata'); const c = runtime('yotvata', { data });
-  service(c, { version: 148, answer: () => reply(creditPaper(data)) });
-  addCredit(c);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true);
+  addLegacyCredit(c, creditPaper(data));
   assert.doesNotMatch(c.run('deliveryCreditsHtml()'), /data-role="delivery-credit-barcode"/);
   assert.match(c.run('deliveryCreditsHtml()'), /data-role="delivery-credit-edit-barcode" data-id="credit-1" data-row="0"[^>]*>תקן ברקוד</);
   assert.doesNotMatch(c.run('deliveryCreditsHtml()'), /נקרא בצילום/);
