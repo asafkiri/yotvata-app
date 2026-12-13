@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runtime, fixture } from './receipt-scan-harness.mjs';
 import { PRODUCTS, SUBTOTAL, UNITS, FIELD_ROWS, fieldInvoice } from './quantity-arithmetic-fixture.mjs';
-import { creditInvoiceData, verifiedCredit } from './credit-verified-fixture.mjs';
+import { addLegacyCredit, creditInvoiceData, verifiedCredit } from './credit-verified-fixture.mjs';
 
 const json = (c, expr) => JSON.parse(c.run('JSON.stringify(' + expr + ')'));
 const report = c => json(c, 'receiptPriceAudit()');
@@ -336,7 +336,6 @@ test('the rule itself: gross null, a row discount, credit magnitudes, a string m
 });
 
 // The credit backstop: the same rule, by magnitude, on a driver credit read by service v149.
-const AUTO_TOAST = 'הזיכוי צורף ✓';
 async function readCredit(answer) {
   const data = creditInvoiceData();
   const c = runtime('yotvata', { data });
@@ -345,22 +344,20 @@ async function readCredit(answer) {
     receiptList=[{productId:'milk',name:'חלב בדיקה',barcode:'7290000000008',qty:9}];
     recomputeNoteTotal();restoreDraftScan(creditInvoiceFixture);aiScanFromDraft=true;receiptPaperScanState='ok';priceAuditSetDate(0,'2026-09-15');
     showConfirm=(title,text,label,fn)=>fn();saveReceiptDraft();`);
-  data.paper = answer;
-  c.run(`receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
+  addLegacyCredit(c, answer);
   return { c, credit: json(c, 'receiptDeliveryCredits[0]'), reasons: json(c, 'deliveryCreditReviewReasons(receiptDeliveryCredits[0])').map(r => r.code) };
 }
 
-test('a driver credit (service v149): a quantity dispute the arithmetic proves on a balanced slip attaches by itself; one it does not prove stays for review', async () => {
+test('legacy slip arithmetic resolves a proven dispute without approving a restored credit', async () => {
   // 6 × 7.30 = 43.80 exactly, −48.80 / −7 units as printed: proven.
   const data = creditInvoiceData();
   const proven = await readCredit(verifiedCredit(data, { rowOptions: { 0: { issues: ['quantity'] } } }));
   assert.deepEqual(proven.reasons, []);
-  assert.equal(proven.credit.status, 'confirmed');
-  assert.equal(proven.credit.autoConfirmed, true);
+  assert.equal(proven.credit.status, 'review');
+  assert.equal(proven.credit.autoConfirmed, false);
   assert.deepEqual(proven.credit.paper.rows[0].modelVerification.issues, ['quantity'], 'the service record is kept as received');
   assert.equal(proven.credit.paper.rows[0].quantity, -6);
-  assert.deepEqual(proven.c.toasts, [AUTO_TOAST]);
+  assert.deepEqual(proven.c.toasts, []);
   // No printed units total on the slip: the quantity is not corroborated, the dispute stays.
   const noUnits = verifiedCredit(data, { rowOptions: { 0: { issues: ['quantity'] } } });
   noUnits.scan.documents[0].printedUnits = null;

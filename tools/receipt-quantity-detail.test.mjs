@@ -1,3 +1,4 @@
+import { addLegacyCredit } from './credit-verified-fixture.mjs';
 // v372: whenever a shortage or surplus is shown, the owner sees three numbers —
 // billed on the supplier document (חויב בתעודה), actually scanned (נסרק בפועל)
 // and the gap. Until v371 the close summary ("סיכום תעודה") said only
@@ -115,11 +116,8 @@ async function readCredit(c, data, qty, amount) {
     scan: { warnings: [], documents: [{ noteIndex: 0, invoiceNumber: 'TEST-CREDIT', pageCount: 1, subtotalExVat: -amount,
       vatAmount: -Math.round(amount * .18 * 100) / 100, totalInclVat: -Math.round(amount * 1.18 * 100) / 100,
       printedUnits: qty, printedLines: 1, rows: [raw] }] } };
-  c.run(`receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,
-    pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  const read = await c.run("deliveryCreditRead('credit-1')");
+  addLegacyCredit(c, data.paper);
   data.paper = original;
-  assert.equal(read, true);
   await c.click('delivery-credit-confirm', 'credit-1');
 }
 

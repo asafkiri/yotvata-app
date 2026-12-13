@@ -1,16 +1,8 @@
-// v365: a verified driver credit is attached by itself — no per-document confirmation.
-// Field evidence (the shop's backup, receipt of 2026-09-25, app v364 / service v148):
-// credit 22229080, one slip, two rows. Both cheap reads agreed (rows 'agreed', doc
-// issues [], paper_verified, creditSigns negative, subtotal −155.50, printedUnits −12),
-// both products were resolved by the server (model_consensus) and the number was
-// read — and the app still asked "האם זה זיכוי על חוסר במשלוח הנוכחי?" with a barcode
-// field under every row. The owner's decision: a driver credit is always part of the
-// current delivery. These tests run the complete app module (receipt-scan-harness);
-// only fetch, image preparation and the Firebase boundary are faked. No paid calls.
+// Credits saved by v430 and earlier remain reviewable and keep their original status.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runtime, fixture, reply } from './receipt-scan-harness.mjs';
-import { verifiedCredit } from './credit-verified-fixture.mjs';
+import { runtime, fixture } from './receipt-scan-harness.mjs';
+import { addLegacyCredit, verifiedCredit } from './credit-verified-fixture.mjs';
 
 const json = (c, expression) => JSON.parse(c.run('JSON.stringify(' + expression + ')'));
 const uploads = c => c.requests.filter(r => r.url.endsWith('/scan')).length;
@@ -41,19 +33,6 @@ function setup({ milk = 9 } = {}) {
   return { c, data };
 }
 
-// v366: the verified fixture (verifiedCredit / verifiedRow) moved to credit-verified-fixture.mjs,
-// shared with credit-on-gate.test.mjs. Shape and values are unchanged.
-// Runs the read exactly as the automatic trigger does after the last photo is confirmed.
-async function readCredit(c, data, answer, id = 'credit-1') {
-  const original = data.paper;
-  data.paper = answer;
-  c.context.creditTestId = id;
-  c.run(`receiptDeliveryCredits.push({id:creditTestId,status:'capture',pageCount:1,
-    pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  const result = await c.run('deliveryCreditRead(creditTestId)');
-  data.paper = original;
-  assert.equal(result, true, c.toasts.join('\n') + c.run('receiptDeliveryCredits.at(-1).error'));
-}
 function finish(c) {
   c.run('finishReceipt();aiApplyInvoiceResult();saveReconciledReceipt({skipChecked:true})');
   return json(c, 'pendingReceipt');
@@ -63,104 +42,10 @@ const reasons = (c, i = 0) => json(c, 'deliveryCreditReviewReasons(receiptDelive
 const barcodeInputs = html => [...html.matchAll(/<input data-role="delivery-credit-barcode"[^>]*data-row="(\d+)"[^>]*>/g)].map(m => Number(m[1]));
 const AUTO_TOAST = 'הזיכוי צורף ✓';
 
-test('a verified credit (two agreed rows, resolved products, a number, negative sums) is attached by itself after the automatic read', async () => {
-  const { c, data } = setup();
-  // The bar and totals nodes hold what setup wrote; only a rewrite during the read can fill them again.
-  c.node('rcProgress').outerHTML = ''; c.node('rcTotals').outerHTML = '';
-  await readCredit(c, data, verifiedCredit(data));
-  const x = credit(c);
-  assert.equal(x.status, 'confirmed');
-  assert.equal(x.autoConfirmed, true);
-  assert.ok(x.confirmedAt > 0);
-  // v365: the sticky bar and the totals were rendered when the read started (gap ₪48.80, a credit
-  // awaiting confirmation); the automatic attach must refresh them in place, without a full render.
-  // In the harness renderReceiving() writes app.innerHTML, while refreshReceiptTotals() writes the
-  // rcProgress / rcTotals nodes — so the two are distinguishable.
-  assert.match(c.node('app').innerHTML, /יש זיכוי שעדיין דורש אישור או תיקון/, 'the screen built at the start of the read showed the pending credit');
-  const bar = c.node('rcProgress').outerHTML;
-  assert.match(bar, /החוסר מכוסה בזיכוי ✓/, 'the on-screen bar was refreshed after the automatic attach');
-  assert.doesNotMatch(bar, /דורש אישור|פער ₪/);
-  assert.match(c.node('rcTotals').outerHTML, /7 בזיכוי/);
-  assert.equal(x.confirmedSignature, c.run('deliveryCreditSignature(receiptDeliveryCredits[0])'));
-  assert.equal(x.number, '22229080');
-  assert.equal(x.paper.subtotalExVat, -48.8, 'the OCR paper is kept as read, signed');
-  assert.equal(c.run('deliveryCreditReady()'), true);
-  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 1, 'one toast for the automatic attach');
-  const html = card(c);
-  assert.match(html, /<details data-delivery-credit="credit-1"[^>]*><summary[^>]*>זיכוי שאושר · ₪48\.80 לפני מע״מ · פרטים/);
-  assert.doesNotMatch(html, /data-role="delivery-credit-confirm"/, 'nothing to confirm');
-  assert.doesNotMatch(html, /data-role="delivery-credit-barcode"/, 'no barcode fields on an attached credit');
-  assert.match(html, /<p data-credit-auto-note[^>]*>צורף אוטומטית — לא של המשלוח הזה\? <button data-role="delivery-credit-remove" data-id="credit-1"[^>]*>הסר זיכוי<\/button><\/p>/);
-  assert.match(html, /data-role="delivery-credit-edit" data-id="credit-1"[^>]*>תקן פרטי זיכוי</);
-  // Re-render, save, refresh: nothing fires again, no second toast, one paid read.
-  c.run('renderReceiving(); saveReceiptDraft(); deliveryCreditRefreshCards(); deliveryCreditsHtml()');
-  await flush(c);
-  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 1);
-  assert.equal(uploads(c), 1);
-  // Live coverage and finish work exactly as for a credit confirmed by hand.
-  assert.match(c.run('receivingProgressHtml(receiptTotals())'), /החוסר מכוסה בזיכוי/);
-  const p = finish(c);
-  assert.ok(p); assert.equal(p.status, 'ok'); assert.equal(p.ex, 45);
-  assert.equal(p.lines.find(x => x.productId === 'coffee').qty, 0);
-  assert.equal(p.shortCreditNotes.length, 1);
-  assert.equal(p.shortCreditNotes[0].number, '22229080');
-  assert.equal(p.shortCreditNotes[0].amount, 48.8);
-  assert.equal(p.shortCreditNotes[0].autoConfirmed, true, 'the saved note says it was attached automatically');
-  assert.equal(p.shortCreditNotes[0].paper.subtotalExVat, -48.8);
-  c.context.pendingFixture = p;
-  const di = json(c, 'receiptDiscrepancyInfo({...pendingFixture,items:pendingFixture.lines})');
-  assert.equal(di.shortValRaw, 48.8); assert.equal(di.shortVal, 0); assert.equal(di.shortFullyCredited, true);
-  await c.run('confirmReceipt()');
-  const saved = c.writes.find(w => w.path?.includes('receipts'))?.data;
-  assert.ok(saved); assert.equal(saved.shortCreditNotes.length, 1); assert.equal(saved.shortCreditNotes[0].autoConfirmed, true);
-  c.context.savedCreditReceipt = saved;
-  assert.equal(c.run('receiptPayableBaseEx(savedCreditReceipt)'), 45);
-  assert.equal(c.run('receiptDeliveryCredits.length'), 0);
-  assert.equal(uploads(c), 1);
-});
-
-test('the automatic trigger itself (confirming the last photo) attaches a verified credit — one paid read', async () => {
-  const { c, data } = setup();
-  data.paper = verifiedCredit(data);
-  c.run(`aiRenderInvoiceRotation = async () => ({ dataUrl: 'data:image/jpeg;base64,AQ==', bytes: 1 });
-    receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',baseDataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',rotation:0,orientationConfirmed:false}]});
-    renderReceiving();`);
-  assert.equal(c.run("deliveryCreditOpenPage('credit-1', 0)"), true);
-  assert.equal(c.run("deliveryCreditOpenPage('credit-1', 0); aiOrientationSession && aiOrientationSession.page === receiptDeliveryCredits[0].pages[0]"), true);
-  c.node('rcProgress').outerHTML = '';
-  await c.run('aiConfirmOrientationReview()');
-  await flush(c);
-  assert.equal(credit(c).status, 'confirmed', credit(c).error);
-  assert.equal(credit(c).autoConfirmed, true);
-  assert.equal(uploads(c), 1);
-  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 1);
-  assert.doesNotMatch(card(c), /data-role="delivery-credit-confirm"/);
-  // v365: the bar the trigger's render left on screen is refreshed once the read lands.
-  const bar = c.node('rcProgress').outerHTML;
-  assert.match(bar, /החוסר מכוסה בזיכוי/);
-  assert.doesNotMatch(bar, /יש זיכוי שעדיין דורש אישור/);
-});
-
-test('the sticky bar is rewritten only by an automatic attach on the receiving screen', async () => {
-  // A read that ends in review changes nothing about the bar: it already said a credit is waiting.
-  const { c, data } = setup();
-  c.node('rcProgress').outerHTML = '';
-  await readCredit(c, data, verifiedCredit(data, { number: '' }));
-  assert.equal(credit(c).status, 'review');
-  assert.equal(c.node('rcProgress').outerHTML, '', 'no rewrite when nothing about the bar changed');
-  // On another screen there is no bar to refresh (the same guard as the credit cards).
-  const o = setup();
-  o.c.node('rcProgress').outerHTML = '';
-  o.c.run("currentView='sales'");
-  await readCredit(o.c, o.data, verifiedCredit(o.data));
-  assert.equal(credit(o.c).status, 'confirmed');
-  assert.equal(o.c.node('rcProgress').outerHTML, '', 'guarded by currentView');
-});
-
 test('an auto-attached credit that covers no shortage is still blocked at finish with the existing explanation', async () => {
   const { c, data } = setup({ milk: 10 });
   c.run("receiptList.push({productId:'coffee',name:'קפה בדיקה',barcode:'7290000000015',qty:6})");
-  await readCredit(c, data, verifiedCredit(data));
+  addLegacyCredit(c, verifiedCredit(data), { confirmed: true });
   assert.equal(credit(c).status, 'confirmed');
   assert.equal(credit(c).autoConfirmed, true);
   assert.match(c.run('receivingProgressHtml(receiptTotals())'), /הזיכוי לא תואם לחוסר — בדוק מוצר וכמות\./);
@@ -171,7 +56,7 @@ test('an auto-attached credit that covers no shortage is still blocked at finish
 
 test('one refused row: the credit stays in review, the reason names it, and only that row has a barcode field', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { rowOptions: { 1: { refused: true } } }));
+  addLegacyCredit(c, verifiedCredit(data, { rowOptions: { 1: { refused: true } } }));
   assert.equal(credit(c).status, 'review');
   assert.equal(credit(c).autoConfirmed, false);
   assert.deepEqual(reasons(c), ['product']);
@@ -197,7 +82,7 @@ test('one refused row: the credit stays in review, the reason names it, and only
 
 test('a credit number that was not read: review with its reason; the typed number is confirmed by hand', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { number: '' }));
+  addLegacyCredit(c, verifiedCredit(data, { number: '' }));
   assert.equal(credit(c).status, 'review');
   assert.deepEqual(reasons(c), ['number']);
   const html = card(c);
@@ -215,9 +100,9 @@ test('a credit number that was not read: review with its reason; the typed numbe
 
 test('a duplicate number (this delivery or receipt history) is never attached by itself', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data));
+  addLegacyCredit(c, verifiedCredit(data), { confirmed: true });
   assert.equal(credit(c).status, 'confirmed');
-  await readCredit(c, data, verifiedCredit(data), 'credit-2');
+  addLegacyCredit(c, verifiedCredit(data), { id: 'credit-2' });
   assert.equal(credit(c, 1).status, 'review');
   assert.equal(credit(c, 1).autoConfirmed, false);
   assert.deepEqual(reasons(c, 1), ['duplicate']);
@@ -229,18 +114,18 @@ test('a duplicate number (this delivery or receipt history) is never attached by
   assert.equal((html.match(/כבר צורף/g) || []).length, 2, 'the duplicate is explained once per card');
   assert.doesNotMatch(html, /data-credit-review-reason[^>]*>[^<]*כבר צורף/);
   assert.equal(c.run("deliveryCreditConfirm('credit-2')"), false);
-  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 1, 'only the first credit toasted');
+  assert.equal(c.toasts.filter(t => t === AUTO_TOAST).length, 0);
   // Receipt history.
   const other = setup();
   other.c.run("receipts=[{id:'old',shortCreditNotes:[{number:'22229080',amount:48.8}]}]");
-  await readCredit(other.c, other.data, verifiedCredit(other.data));
+  addLegacyCredit(other.c, verifiedCredit(other.data));
   assert.equal(credit(other.c).status, 'review');
   assert.deepEqual(reasons(other.c), ['duplicate']);
 });
 
 test('a response without consensus evidence (v147 shape) or with a dispute stays in review and says which field', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { verification: false }));
+  addLegacyCredit(c, verifiedCredit(data, { verification: false }));
   assert.equal(credit(c).status, 'review');
   assert.deepEqual(reasons(c), ['unverified']);
   assert.match(card(c), /<p data-credit-review-reason[^>]*>בדוק מוצרים, כמויות וסכומים מול הנייר<\/p>/);
@@ -248,7 +133,7 @@ test('a response without consensus evidence (v147 shape) or with a dispute stays
   assert.equal(credit(c).autoConfirmed, false);
   // A summary the reads did not agree on.
   const b = setup();
-  await readCredit(b.c, b.data, verifiedCredit(b.data, { docIssues: ['subtotalExVat'] }));
+  addLegacyCredit(b.c, verifiedCredit(b.data, { docIssues: ['subtotalExVat'] }));
   assert.equal(credit(b.c).status, 'review');
   assert.deepEqual(reasons(b.c), ['disputed']);
   assert.match(card(b.c), /הקריאות לא הסכימו על הסכום לפני מע״מ — בדוק מול הנייר/);
@@ -258,13 +143,13 @@ test('a response without consensus evidence (v147 shape) or with a dispute stays
   const disputedQuantity = verifiedCredit(d.data, { rowOptions: { 0: { issues: ['quantity'] } } }), disputedRow = disputedQuantity.scan.documents[0].rows[0];
   disputedRow.unitPriceExVat = disputedRow.modelVerification.evidence.unitPriceExVat = 7.31;
   disputedRow.modelVerification.readings.forEach(r => { r.values.unitPriceExVat = 7.31; });
-  await readCredit(d.c, d.data, disputedQuantity);
+  addLegacyCredit(d.c, disputedQuantity);
   assert.equal(credit(d.c).status, 'review');
   assert.match(card(d.c), /הקריאות לא הסכימו על הכמות בשורה 1 — בדוק מול הנייר/);
   assert.deepEqual(barcodeInputs(card(d.c)), [], 'a numeric dispute opens no barcode field');
   // The printed "total of discounts" line, already included in the rows, is not a dispute.
   const e = setup();
-  await readCredit(e.c, e.data, verifiedCredit(e.data, { docIssues: ['documentDiscountExVat'], discount: -3 }));
+  addLegacyCredit(e.c, verifiedCredit(e.data, { docIssues: ['documentDiscountExVat'], discount: -3 }), { confirmed: true });
   assert.equal(credit(e.c).status, 'confirmed', credit(e.c).error);
   assert.equal(credit(e.c).autoConfirmed, true);
   assert.equal(credit(e.c).paper.documentDiscountExVat, -3, 'the OCR value is kept as read');
@@ -272,7 +157,7 @@ test('a response without consensus evidence (v147 shape) or with a dispute stays
 
 test('identified rows have no barcode field; "תקן ברקוד" reveals one row\'s field, typing a different barcode works, and the state is not saved', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { number: '' }));
+  addLegacyCredit(c, verifiedCredit(data, { number: '' }));
   assert.deepEqual(barcodeInputs(card(c)), []);
   assert.equal((card(c).match(/data-role="delivery-credit-edit-barcode"/g) || []).length, 2);
   await c.click('delivery-credit-edit-barcode', 'credit-1', { row: '0' });
@@ -300,7 +185,7 @@ test('identified rows have no barcode field; "תקן ברקוד" reveals one row
 
 test('restore of an auto-attached credit (reload and cloud draft) keeps it confirmed without re-firing anything', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data));
+  addLegacyCredit(c, verifiedCredit(data), { confirmed: true });
   const expected = json(c, 'deliveryCreditNotes()');
   assert.equal(expected[0].autoConfirmed, true);
   const reloaded = runtime('yotvata', { data, storage: c.storage });
@@ -347,7 +232,7 @@ test('restore of an auto-attached credit (reload and cloud draft) keeps it confi
 
 test('"הסר זיכוי" from the automatic note removes the credit and reopens the gap', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data));
+  addLegacyCredit(c, verifiedCredit(data), { confirmed: true });
   assert.match(c.run('receivingProgressHtml(receiptTotals())'), /החוסר מכוסה בזיכוי/);
   await c.click('delivery-credit-remove', 'credit-1');
   assert.equal(c.run('receiptDeliveryCredits.length'), 0);
@@ -362,7 +247,7 @@ test('"הסר זיכוי" from the automatic note removes the credit and reopens
 test('a number that no other read saw (read 0: 22229030, read 1: 22229080) is never attached by itself', async () => {
   // Service v149, credit mode: the selected read's number has no support, so invoiceNumber is an issue.
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { number: '22229030', docIssues: ['invoiceNumber'] }));
+  addLegacyCredit(c, verifiedCredit(data, { number: '22229030', docIssues: ['invoiceNumber'] }));
   assert.equal(credit(c).status, 'review');
   assert.equal(credit(c).autoConfirmed, false);
   assert.deepEqual(reasons(c), ['disputed']);
@@ -386,7 +271,7 @@ test('a number that no other read saw (read 0: 22229030, read 1: 22229080) is ne
   // Empty support without the field in issues: the same one-line review. The worker checks the slip,
   // the read number is right after all, and confirms by hand with it.
   const b = setup();
-  await readCredit(b.c, b.data, verifiedCredit(b.data, { number: '22229030', numberSupport: [] }));
+  addLegacyCredit(b.c, verifiedCredit(b.data, { number: '22229030', numberSupport: [] }));
   assert.equal(credit(b.c).status, 'review');
   assert.deepEqual(reasons(b.c), ['number']);
   assert.match(card(b.c), /<p data-credit-review-reason[^>]*>הקריאות לא הסכימו על מספר הזיכוי — בדוק מול הנייר<\/p>/);
@@ -396,14 +281,14 @@ test('a number that no other read saw (read 0: 22229030, read 1: 22229080) is ne
   assert.equal(credit(b.c).number, '22229030');
   // A number that another read saw as well (the field credit on service v149) is attached by itself.
   const d = setup();
-  await readCredit(d.c, d.data, verifiedCredit(d.data, { numberSupport: [1] }));
+  addLegacyCredit(d.c, verifiedCredit(d.data, { numberSupport: [1] }), { confirmed: true });
   assert.equal(credit(d.c).status, 'confirmed');
   assert.equal(credit(d.c).autoConfirmed, true);
 });
 
 test('a v148 answer (the shape of the shop\'s backup: no support at all) stays in review — the number was not verified', async () => {
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { support: false }));
+  addLegacyCredit(c, verifiedCredit(data, { support: false }));
   assert.equal(credit(c).status, 'review');
   assert.equal(credit(c).autoConfirmed, false);
   assert.deepEqual(reasons(c), ['number']);
@@ -420,7 +305,7 @@ test('a v148 answer (the shape of the shop\'s backup: no support at all) stays i
   assert.equal(credit(reloaded).status, 'confirmed', 'the worker\'s confirmation survives');
   // A disputed subtotal on a v148 answer is still named on its own, next to the number.
   const d = setup();
-  await readCredit(d.c, d.data, verifiedCredit(d.data, { support: false, docIssues: ['subtotalExVat'] }));
+  addLegacyCredit(d.c, verifiedCredit(d.data, { support: false, docIssues: ['subtotalExVat'] }));
   assert.deepEqual(reasons(d.c), ['disputed', 'number']);
   assert.match(card(d.c), /הקריאות לא הסכימו על הסכום לפני מע״מ — בדוק מול הנייר · מספר הזיכוי לא אומת בשרת — בדוק אותו מול הנייר/);
 });
@@ -433,7 +318,7 @@ test('when only one read parsed the card says so instead of claiming a dispute, 
   const summary = { pageCount: 1, subtotalExVat: -48.8, printedUnits: -7, printedLines: 2, documentDiscountExVat: null, vatAmount: -8.78, totalInclVat: -57.58 };
   const unsupported = ['quantity', 'unitPriceExVat', 'grossLineTotalExVat', 'lineDiscountExVat', 'lineTotalExVat'];
   const { c, data } = setup();
-  await readCredit(c, data, verifiedCredit(data, { docIssues: ['pageCount', 'subtotalExVat', 'printedUnits', 'documentDiscountExVat', 'rowCount', 'invoiceNumber'],
+  addLegacyCredit(c, verifiedCredit(data, { docIssues: ['pageCount', 'subtotalExVat', 'printedUnits', 'documentDiscountExVat', 'rowCount', 'invoiceNumber'],
     readings: [{ read: 0, values: summary }], rowOptions: { 0: { issues: unsupported }, 1: { issues: unsupported } } }));
   assert.equal(credit(c).status, 'review');
   assert.equal(credit(c).autoConfirmed, false);
@@ -449,7 +334,7 @@ test('when only one read parsed the card says so instead of claiming a dispute, 
   assert.equal(credit(c).paper.subtotalExVat, -48.8, 'the OCR paper is kept as read');
   // Two parsed reads that really disagreed keep the field-specific sentence.
   const b = setup();
-  await readCredit(b.c, b.data, verifiedCredit(b.data, { docIssues: ['subtotalExVat'], readings: [{ read: 0, values: summary }, { read: 1, values: { ...summary, subtotalExVat: -46.8 } }] }));
+  addLegacyCredit(b.c, verifiedCredit(b.data, { docIssues: ['subtotalExVat'], readings: [{ read: 0, values: summary }, { read: 1, values: { ...summary, subtotalExVat: -46.8 } }] }));
   assert.deepEqual(reasons(b.c), ['disputed']);
   assert.match(card(b.c), /<p data-credit-review-reason[^>]*>הקריאות לא הסכימו על הסכום לפני מע״מ — בדוק מול הנייר<\/p>/);
   assert.doesNotMatch(card(b.c), /רק קריאה אחת/);

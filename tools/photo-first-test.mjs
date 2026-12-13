@@ -21,8 +21,8 @@ const names = ['receiptReconcileSnapshot','receiptUsesManualQuantities','priceAu
   'rememberReceiptManualInput', 'switchReceiptEntryMode', 'receiptBackToPhotosHtml', 'noteEditorBodyHtml', 'parseNoteVal', 'readNoteEntry',
   'aiSingleDocScore', 'aiSingleDocScoreBetter', 'aiFetchWithRetry', 'aiRequestSingleDocScan',
   'aiScanNewKey', 'aiScanPagesFingerprint', 'aiScanSendOnce', 'aiScanWaitVisible', 'aiScanPrepareConnection',
-  'aiScanWithUploadLock', 'aiScanDropCancelled', 'aiScanCancelledError', 'aiScanInvoiceProgress', 'deliveryCreditBusy',
-  'deliveryCreditLocalDraft', 'deliveryCreditValidResume',
+  'aiScanWithUploadLock', 'aiScanDropCancelled', 'aiScanCancelledError', 'aiScanInvoiceProgress',
+  'aiScanPageAuditKept', 'receiptNoDocCheck',
   // v394: the credit-photographed-as-document guard that yotvataAdoptPaperAnchors calls.
   'yotvataCreditLikeDocument', 'yotvataCreditDocumentProblem',
   // v405: the gate choice that yotvataAdoptPaperAnchors runs once the paper is adopted (a no-op without a choice).
@@ -32,6 +32,7 @@ function context(extra = {}) {
   const c = vm.createContext({ console, setTimeout, clearTimeout, AbortController, Date, JSON, Math, Number,
     Map, Set, Array, Object, String, Promise, Error, PRICE_AUDIT_SUPPLIER: 'yotvata', canEditDraft:()=>true,handoffApplying:false,handoffChanged(){},renderDraftHandoffBanner(){}, receiptPriceSaveFailed:false,
     receiptReconcileDraft:null,receiptReconcileSession:null,promoArchive:[],db:null, receiptStorageWarning:'',receiptDraftId:null,makeOperationId:()=> 'test-' + Math.random(),receiptAnalysisCache:null,aiScanEditingImages:false,
+    refreshReceiptLinePending() {},
     draftHandoffs:{},handoffFinalizing:{},receiptFinalizing:false,
     receiptCountingMode: 'scan', receiptQuantityReview: null, receiptManualInput: null, $: () => null, htmlEscape: String, fmtMoney: String,
     receiptQuantityIntent: null, RECEIPT_QUANTITY_INTENTS: ['lines', 'all', 'differences'], // v405
@@ -54,6 +55,7 @@ function context(extra = {}) {
     // v388/v390 helpers the hand-picked list above never had (closeReceivingEditors is DOM-only here).
     closeReceivingEditors() {},
     ...extra });
+  vm.runInContext(html.match(/^(?:const|let) (?:aiResolveScopeCache|aiCatalogBarcodeCache|PRICE_AUDIT_PENDING_LABELS|SCAN_PAGE_AUDIT_FIELDS) = .*$/gm).join('\n'), c);
   vm.runInContext(source('priceAuditIncompleteDocumentWarning'), c);
   vm.runInContext(names.map(source).join('\n'), c);
   return c;
@@ -80,7 +82,7 @@ test('background completion refreshes the visible invoice header without replaci
   });
   vm.runInContext(['receiptNoteHeaderLabel', 'receiptNoteHeaderValue', 'refreshReceiptTotals', 'refreshScanHost', 'yotvataPaperStatusHtml'].map(source).join('\n'), c);
   c.refreshScanHost();
-  assert.equal(nodes.rcNoteSummaryValue.textContent, 'התעודה בפענוח…');
+  assert.equal(nodes.rcNoteSummaryValue.textContent, 'התעודה נקראת…');
   c.aiScanDocuments = [input()];
   const doc = paper(0, 971.42); doc.printedUnits = doc.rows[0].quantity = 244;
   c.aiScanResponse = { scan: { documents: [doc] } };
@@ -188,7 +190,7 @@ test('invoice network failures get one transport attempt unless /health says sca
     assert.equal(bodies.length, 1);
     assert.equal(bodies[0].documents.length, 1);
     assert.equal(error.networkFailure, true);
-    assert.match(error.message, /אין חיבור יציב לשירות הפענוח/);
+    assert.match(error.message, /אין חיבור יציב לשירות הקריאה/);
     assert.doesNotMatch(error.message, /Load failed|ניסיונות/);
     assert.match(error.detail, /Load failed/);
   }
@@ -252,7 +254,7 @@ test('equal total/units still enters actual product comparison; equal-price swap
 
 test('matching totals cannot bypass the photo review screen; applying unlocks the existing finish flow', () => {
   const c = comparisonContext();
-  appFunctions(c, ['openReconcile', 'renderReconcile', 'priceAuditActionCardHtml']);
+  appFunctions(c, ['openReconcile', 'renderReconcile', 'yotvataPaperGapCardHtml', 'priceAuditActionCardHtml']);
   c.aiCloseOrientationReview = () => {}; c.resetDetectiveQuestions = () => {};
   c.setView = view => { c.currentView = view; }; c.saveReceiptDraft = () => {};
   c.openReconcile();

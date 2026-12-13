@@ -1,7 +1,17 @@
-// v366: the verified driver-credit fixture, shared by credit-auto-attach.test.mjs and
-// credit-on-gate.test.mjs (it used to live inside the former). Synthetic data only.
-// The v149 service shape imitated here is kept honest by credit-service-contract.test.mjs,
-// which checks the same keys against the real service code.
+// Synthetic data for old drafts and for the wrong-document guard.
+export function addLegacyCredit(c, result, { id = 'credit-1', confirmed = false } = {}) {
+  const doc = result.scan.documents[0];
+  const paper = structuredClone(doc.__pricePaper || doc);
+  c.context.legacyCredit = { id, pages: [], paper, pageCount: paper.pageCount, number: paper.invoiceNumber,
+    barcodes: [], status: confirmed ? 'confirmed' : 'review', autoConfirmed: confirmed,
+    scanAudit: { requestId: result.requestId, model: result.model, scanAudit: result.scanAudit || null } };
+  c.run(`if (legacyCredit.autoConfirmed) {
+      legacyCredit.confirmedAt = Date.now();
+      legacyCredit.confirmedSignature = deliveryCreditSignature(legacyCredit);
+    }
+    receiptDeliveryCredits.push(legacyCredit); saveReceiptDraft();`);
+}
+
 import { fixture } from './receipt-scan-harness.mjs';
 
 export const PRODUCTS = { coffee: { barcode: '7290000000015', unit: 7.3, name: 'קפה בדיקה' }, milk: { barcode: '7290000000008', unit: 5, name: 'חלב בדיקה' } };

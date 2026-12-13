@@ -1,3 +1,4 @@
+import { addLegacyCredit } from './credit-verified-fixture.mjs';
 // v367: the contract with the companion service on the field case of quantity-arithmetic.test.mjs, checked
 // against the REAL service code — never against a fixture that only imitates its answer (the pattern of
 // credit-service-contract.test.mjs). The three model reads of invoice 9073807997 (the shop's backup of
@@ -295,9 +296,7 @@ test('against the real service in credit mode, a deposit row on a driver slip: t
     receiptList=[{productId:'milk',name:'חלב בדיקה',barcode:'7290000000008',qty:9}];
     recomputeNoteTotal();restoreDraftScan(creditInvoiceFixture);aiScanFromDraft=true;receiptPaperScanState='ok';priceAuditSetDate(0,'2026-09-15');
     showConfirm=(title,text,label,fn)=>fn();saveReceiptDraft();`);
-  data.paper = structuredClone(output); // what fetch('/scan') answers for the slip: the service's real answer
-  c.run(`receiptDeliveryCredits.push({id:'credit-1',status:'capture',pageCount:1,pages:[{dataUrl:'data:image/jpeg;base64,Zml4dHVyZQ==',orientationConfirmed:true}]});`);
-  assert.equal(await c.run("deliveryCreditRead('credit-1')"), true, c.run('receiptDeliveryCredits[0].error'));
+  addLegacyCredit(c, output);
   const credit = json(c, 'receiptDeliveryCredits[0]');
   assert.equal(c.run('deliveryCreditPaperCheck(receiptDeliveryCredits[0].paper, 1)'), '', 'the slip balances in the app too');
   assert.deepEqual(json(c, 'deliveryCreditRows(receiptDeliveryCredits[0])').map(r => r.productId), ['milk', 'deposit'], 'both products resolved');

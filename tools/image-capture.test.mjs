@@ -49,7 +49,7 @@ function context() {
     showToast: message => { c.lastToast = message; },
     aiReadFile: async () => 'source', aiLoadImage: async url => { assert.ok(images.has(url), url); return images.get(url); },
     aiEnhanceDocumentPixels: () => false,
-    AI_INVOICE_MAX_SIDE: 1850, AI_CROP_PROXY_SIDE: 1500, AI_CREDIT_MAX_PIXELS: Math.round(1850 * 1850 * 0.75), AI_CREDIT_MAX_LONG_SIDE: 4096,
+    AI_INVOICE_MAX_SIDE: 1850, AI_CROP_PROXY_SIDE: 1500,
     // v414: תעודה ארוכה — הקבועים נדרשים לטעינה; בבדיקות כאן אין מרווח שורות (P) ולכן אין חלוקה.
     AI_SPLIT_MIN_PITCH: 38, AI_SPLIT_MAX_PARTS: 3, AI_SPLIT_MIN_SOURCE_GAIN: 1.3, AI_SPLIT_GAP_INK: 0.25, AI_SPLIT_GAP_DEPTH: 0.2, AI_SPLIT_GAP_CLEAN: 0.15, AI_SPLIT_MAX_TILT: 7, AI_SPLIT_TILT_STEP: 0.25, AI_SPLIT_TILT_PEAK: 1.5,
     Uint8ClampedArray, Uint8Array, Uint32Array, Float32Array,
@@ -332,49 +332,15 @@ test('a sharp well-lit measurement produces no advice at all', () => {
     'sharpness alone must never raise an advice until it is calibrated on real photos');
 });
 
-// v364: פתק זיכוי ארוך וצר מקבל תקציב שטח (≈2.57MP, כמו עמוד 4:3 היום) במקום
-// תקרת 1850 לצלע הארוכה. התקציב הוא תכונה של העמוד (page.maxPixels), ולכן
-// כל קידוד חוזר מהמקור — חיתוך ידני ושחזור הפריים המלא — שומר עליו. עמוד
-// חשבונית מאותו צילום נשאר בדיוק כמו קודם.
-test('a 1:5 credit slip keeps its area budget through capture, manual crop and restore; invoice pages are unchanged', async () => {
-  const budget = Math.round(1850 * 1850 * 0.75);
+test('the long side of an invoice remains capped at 1850 pixels', async () => {
   const last = draws => output(draws).at(-1).args.slice(1);
   const ctx = context(), { c, draws, images } = ctx;
   images.set('source', { naturalWidth: 1000, naturalHeight: 5000 });
   const invoice = await c.aiCompressInvoiceImage({ name: 'invoice.jpg' });
   assert.deepEqual(last(draws), [0, 0, 1000, 5000, 0, 0, 370, 1850], 'invoice pages keep the old long-side cap');
   assert.equal('maxPixels' in invoice, false);
-  const page = await c.aiCompressInvoiceImage({ name: 'slip.jpg' }, false, budget);
-  const [, , , , , , w, h] = last(draws);
-  assert.equal(page.maxPixels, budget);
-  assert.ok(w >= 710 && w <= 720 && h >= 3570 && h <= 3590, 'credit slip ' + w + 'x' + h);
-  assert.ok(w * h <= budget * 1.002, 'area budget ' + w * h);
-  assert.equal(page.originalImage.scale, page.processScale);
-  // חיתוך ידני: 10% למעלה ולמטה מהמקור, מקודד מחדש מאותו תקציב שטח.
-  c.aiScanDocuments = [{ pages: [page] }];
-  c.aiOpenOrientationReview(0, 0, true);
-  c.aiToggleCropMode();
-  const state = c.aiCropState;
-  state.rect = { x: 0, y: state.h * .1, w: state.w, h: state.h * .8 }; state.moved = true;
-  await c.aiConfirmOrientationReview();
-  assert.equal(page.cropped, true);
-  const cropped = last(draws);
-  near({ w: cropped[2], h: cropped[3] }, { w: 1000, h: 4000 }, 3);
-  assert.ok(cropped[6] > 790 && cropped[7] > 3150, 'crop re-encode keeps the credit budget: ' + cropped.slice(6));
-  assert.ok(cropped[6] * cropped[7] <= budget * 1.002);
-  // שחזור מהמקור (עמוד בלי originalImage שמור) — שוב בתקציב הזיכוי.
-  delete page.originalImage;
-  c.aiOpenOrientationReview(0, 0, true);
-  await c.aiRestoreOriginalImage();
-  assert.equal(page.cropped, false);
-  assert.deepEqual(last(draws).slice(0, 4), [0, 0, 1000, 5000]);
-  assert.deepEqual(last(draws).slice(6), [w, h]);
   // אותו צילום כחשבונית 4:3 — זהה בפיקסל למה שהיה.
   images.set('source', { naturalWidth: 4000, naturalHeight: 3000 });
   await c.aiCompressInvoiceImage({ name: 'invoice43.jpg' });
   assert.deepEqual(last(draws), [0, 0, 4000, 3000, 0, 0, 1850, 1388]);
-  // פתק צר מאוד נעצר בתקרת 4096 לצלע הארוכה.
-  images.set('source', { naturalWidth: 500, naturalHeight: 6000 });
-  await c.aiCompressInvoiceImage({ name: 'narrow.jpg' }, false, budget);
-  assert.equal(last(draws)[7], 4096);
 });

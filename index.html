@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>הזמנות יטבתה - v430 מוצר לא מזוהה</title>
+    <title>הזמנות יטבתה - v431 קליטת סחורה</title>
 
     <!-- PWA: התקנה כאפליקציה במסך מלא (אנדרואיד + אייפון) -->
     <meta name="mobile-web-app-capable" content="yes">
@@ -151,7 +151,7 @@
     <!-- תוכן ראשי -->
     <div id="draftHandoffBanner" class="max-w-3xl mx-auto px-4" aria-live="polite"></div>
     <main id="app" class="max-w-3xl mx-auto p-4"></main>
-    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v430 מוצר לא מזוהה</div>
+    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v431 קליטת סחורה</div>
 
     <!-- כפתור סיום הזמנה (צף) -->
     <div id="cartWrap" class="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none px-4 z-20">
@@ -295,8 +295,6 @@
           <button id="aiOrientationRestore" type="button" class="hidden btn-tap py-2.5 rounded-xl bg-white/10 border border-white/15 text-white font-bold text-sm">חזור לתמונה המקורית</button>
         </div>
         <button id="aiOrientationConfirm" type="button" class="btn-tap w-full py-3.5 rounded-xl bg-emerald-600 text-white font-black text-lg"><i class="fa-solid fa-check ml-1"></i> אשר תמונה מלאה</button>
-        <!-- v364: רק בעמוד האחרון של זיכוי מהנהג: מאשר בלי לקרוא ופותח את המצלמה לחלק הבא של פתק ארוך -->
-        <button id="aiOrientationMorePart" type="button" class="hidden btn-tap w-full mt-2 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white font-bold text-sm"><i class="fa-solid fa-camera ml-1"></i> הפתק ארוך? צלם עוד חלק</button>
         <p class="text-[11px] text-slate-400 font-bold text-center mt-2">התמונה לא תישלח לפני האישור.</p>
       </div>
     </div>
@@ -710,7 +708,7 @@ let receiptManualInput = null; // Unsubmitted manual fields survive switching ca
 let receiptPaperScanState = '', receiptPaperScanProblems = [];
 let receiptPhotoCaptureOpen = false, receiptScanHistory = [], aiScanRunId = 0;
 let aiScanDocuments = [];        // תמונות בזיכרון בלבד — אינן נשמרות בטיוטה או בענן
-let receiptDeliveryCredits = []; // Credit papers are separate from invoice quantities and payment anchors.
+let receiptDeliveryCredits = []; // v431: existing credits from older drafts only.
 let aiScanBusy = false;
 let aiScanProgressText = '';
 let aiScanResponse = null;
@@ -722,7 +720,7 @@ const draftHandoffs = {}, handoffFinalizing = {}, handoffFinishPlans = {};
 let handoffApplying = false, handoffUserEdit = false, receiptFinalizing = false;
 let localReceivingFinalizer = null, receiptLocalEpoch = 0, qtyReceiptEpoch = null, scanReceiptEpoch = null, scannerEpoch = 0;
 let orderDraftId = null, orderDraftNote = '';
-const APP_VERSION = '430'; // מוצר לא מזוהה
+const APP_VERSION = '431'; // קליטת סחורה
 // v398: תווית הגרסה ביומן הפעולות ובקובץ הגיבוי (עד כאן מחרוזת קבועה שנשארה 'v396_second_strong_read')
 const APP_VERSION_LABEL = 'v' + APP_VERSION + '_line_clear';
 let receiptAnalysisCache = null, receiptAnalysisPending = null;
@@ -782,8 +780,7 @@ const AI_SCAN_HEALTH_TIMEOUT_MS = 15000;
 const AI_SCAN_HEALTH_ATTEMPTS = 3;      // GET חינמי ובטוח לחזרה — בניגוד ל-POST בתשלום
 const AI_SCAN_VISIBLE_SETTLE_MS = 400;  // אחרי חזרה מרקע הרשת באייפון צריכה רגע להתעורר
 let aiScanServiceStatus = null;         // תשובת /health התקינה האחרונה (null עד שמגיעה אחת)
-// v364: קריאה אחת בתשלום בכל רגע (כלל v179). חשבונית וזיכוי עומדים באותו תור.
-// מי שבתור (מחזיק או ממתין): { kind: 'invoice'|'credit', isCancelled(), abort() }.
+// One paid upload at a time, including retries.
 let aiScanUploadChain = Promise.resolve(), aiScanUploadQueue = [];
 const AI_BARCODE_SUFFIX_DIGITS = 6;
 let aiOrientationSession = null;
@@ -1263,8 +1260,7 @@ function yotvataPaperCheck(doc, pageCount) {
     amount: subtotal == null ? null : subtotal / 100, units: printedUnits,
     rowAmount: effectiveCents / 100, rowUnits: units, discountSeparate };
 }
-// v394: תעודת זיכוי מהנהג שצולמה בכפתורי התעודה הרגילים נקראת כחשבונית — בלי טיפול הסימנים של
-// הכפתור הירוק. לא מזיזים אותה לשום מקום: רק מזהים ועוצרים. זיכוי = סכום ללא מע״מ שלילי בקריאה
+// זיכוי שנשלח בטעות כתעודת משלוח לא יכול להיחשב סחורה. מזהים לפי סכום ללא מע״מ שלילי בקריאה
 // שנבחרה או באחת הקריאות (קריאות שנחלקו על הסימן, שירות 149 ומעלה), או כותרת זיכוי מודפסת (שירות
 // 151 — כך נתפס גם זיכוי שהמינוס שלו אבד בקריאה). לא זיכוי לבדו: קול 'credit' עם כסף חיובי וכותרת
 // רגילה, שורת החזרה שלילית תחת סיכום חיובי, הנחה מודפסת שלילית.
@@ -1285,15 +1281,12 @@ function yotvataCreditLikeDocument(doc) {
   const negativeRead = negative(doc.subtotalExVat) || readings.some(r => r && r.values && negative(r.values.subtotalExVat));
   return title || negativeRead ? { title } : null;
 }
-// v394: מה העובד רואה על תעודה שנראית כמו זיכוי. בצירוף נייר לקליטה שנשמרה אין כפתור זיכוי —
-// שם הזיכוי נרשם בקליטה השמורה.
+// זיכויים על חוסרים נרשמים ידנית אחרי שמירת הקליטה.
 function yotvataCreditDocumentProblem(doc, index) {
   const credit = yotvataCreditLikeDocument(doc);
   if (!credit) return '';
   return 'תעודה ' + (index + 1) + ' נראית כמו תעודת זיכוי' + (credit.title ? ' («' + credit.title + '»)' : '') + ' — הסר אותה מהתעודות (בדוק צילומים)' +
-    (receiptAttachTarget ? '. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».'
-      : receiptDeliveryCredits.length >= 4 ? '. כבר צורפו לקליטה 4 זיכויים, וזה המקסימום.'
-      : ' וצלם אותה בכפתור הירוק «' + (receiptDeliveryCredits.length ? 'צלם תעודת זיכוי נוספת' : 'יש תעודת זיכוי? צלם כאן') + '».');
+    '. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».';
 }
 
 // v325: capture now, count independently, reconcile the saved paper at the end.
@@ -1316,10 +1309,7 @@ function refreshScanHost() {
   refreshReceiptLinePending(); // v417: חלון הבדיקה שפתוח בזמן שהתעודה נקראת — מה קורה עם התעודה, בלי לצייר מחדש את הרשימה
   if (currentView === 'receiving') {
     const manual = receiptUsesManualQuantities() && receiptOpened && !receiptPhotoCaptureOpen;
-    // v364: במסך הכמויות הידני כל עדכון של קריאת החשבונית היה בונה מחדש את כל המסך —
-    // גם תעודה שחיכתה בתור לזיכוי ויוצאת עכשיו לדרך. אם העובד מקליד באותו רגע מספר זיכוי
-    // או ברקוד, הטקסט נמחק והמקלדת נסגרת. בזמן כזה מתעדכנים רק אזורי המצב (כמו במסך
-    // הסריקה), והמסך המלא נבנה ברינדור הבא.
+    // Keep the focused field of a restored credit when invoice progress changes.
     const typing = manual && !!deliveryCreditEditingCard();
     if ((manual && !typing) || !receiptOpened || receiptPhotoCaptureOpen || (receiptNoDocCheck() && !deliveryCreditEditingCard())) renderReceiving();
     else {
@@ -1370,12 +1360,10 @@ function yotvataPhotoGateHtml() {
   return '<div class="bg-white border border-slate-200 rounded-2xl p-4 mb-24 shadow-sm"><div class="text-xs font-black text-blue-600">שלב 1 · צילום תעודה</div>' +
     '<h2 class="text-xl font-black text-slate-800 mt-1">מצלמים ומתחילים לקלוט</h2>' +
     '<p class="text-sm text-slate-600 mt-2">צלם את כל העמודים, גם את הסיכום שבסוף.</p>' +
-    // v428: בלי שורות הסבר — הכפתורים אומרים מה עושים ("הוסף עמוד", "+ תעודה נוספת", "יש תעודת זיכוי? צלם כאן").
     (aiScanError ? '<div class="bg-amber-50 text-amber-800 rounded-xl p-3 mt-2 text-sm">' + htmlEscape(aiScanError) + '</div>' : '') +
     (aiScanBusy ? '<div class="p-4 font-black text-blue-700">מכין את הצילום…</div>' : cards) +
     (!aiScanBusy && aiScanDocuments.length < 4 ? '<button data-role="rc-photo-add-doc" class="btn-tap w-full py-3 mt-2 border border-slate-300 rounded-xl text-slate-700 font-bold">+ תעודה נוספת</button>' : '') +
-    // v366: במסך הצילום כפתור הזיכוי מוצג תמיד (גם אחרי "אין תעודה בכלל") — מי שמצלם נייר, לקליטה שלו יהיה נייר.
-    deliveryCreditsHtml({ gate: true }) +
+    deliveryCreditsHtml() +
     yotvataPhotoChoicesHtml(ready) +
     '<button data-role="rc-photo-manual" ' + (aiScanBusy ? 'disabled' : '') + ' class="btn-tap w-full py-3 text-sm font-bold text-slate-500">הקלדת סכום ויחידות ידנית</button>' + receivingNoDocGateHtml() + '</div>';
 }
@@ -1694,52 +1682,24 @@ function yotvataStoreScanResults(results) {
   receiptRebuildScanResponse();
   saveReceiptDraft();
 }
+// Older drafts may contain a credit already read or confirmed. Keep the evidence and
+// the worker's edits, but never carry over photos, pending jobs or retry keys.
 function deliveryCreditSnapshot() {
-  // v364: waiting/waitingFor/progress הם מצב תצוגה רגעי של קריאה שרצה — לא נשמרים בטיוטה.
-  // resume (מפתח האיסוף) נשמר רק בטיוטה המקומית — ראה deliveryCreditLocalDraft.
-  // v365: editBarcode ("תקן ברקוד" שנפתח בשורה מזוהה) הוא מצב תצוגה בלבד — לא נשמר.
-  return receiptDeliveryCredits.map(({ pages, waiting, waitingFor, progress, resume, editBarcode, ...c }) => ({ ...c, pageCount: pages.length || c.pageCount || 0 }));
-}
-// v364: מפתח הקריאה של זיכוי (c.resume = { scanKey, at }) נכנס לטיוטה שבמכשיר בלבד,
-// לא לענן: הוא שייך לחיבור של המכשיר הזה, ובלעדיו טיוטת הענן והחתימה שלה לא משתנות.
-function deliveryCreditLocalDraft(payload) {
-  const keys = new Map(receiptDeliveryCredits.filter(c => deliveryCreditValidResume(c.resume)).map(c => [c.id, c.resume]));
-  if (!keys.size || !payload || !Array.isArray(payload.deliveryCredits)) return payload;
-  return { ...payload, deliveryCredits: payload.deliveryCredits.map(c => keys.has(c.id) ? { ...c, resume: { ...keys.get(c.id) } } : c) };
-}
-function deliveryCreditValidResume(resume) {
-  return !!resume && typeof resume === 'object' && typeof resume.scanKey === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(resume.scanKey)
-    && Number.isFinite(resume.at) && resume.at > 0;
-}
-// v364: זיכוי שהצילומים שלו אבדו (רענון) אבל הקריאה ששולמה אולי מחכה בשרת: הקריאה
-// נקטעה ברענון (interrupted) או בנתק (network), והמפתח שלה צעיר מ-AI_SCAN_RESUME_TTL_MS.
-// מפתח שפג — רק צילום מחדש.
-function deliveryCreditCollectable(c) {
-  return !!c && !c.paper && !c.pages.length && deliveryCreditValidResume(c.resume) && Date.now() - c.resume.at < AI_SCAN_RESUME_TTL_MS
-    && (c.status === 'interrupted' || (c.status === 'error' && c.errorKind === 'network'));
+  return receiptDeliveryCredits.map(({ pages, waiting, waitingFor, progress, resume, editBarcode, ...c }) => c);
 }
 function deliveryCreditFind(id) { return receiptDeliveryCredits.find(c => c.id === id); }
-// v364: זיכוי שמכינים או קוראים עכשיו. 'waiting' נכלל מראש למקרה שהתור יהפוך לסטטוס.
-function deliveryCreditBusy(c) { return !!c && ['preparing', 'waiting', 'reading'].includes(c.status); }
-function deliveryCreditReadActive() { return receiptDeliveryCredits.some(deliveryCreditBusy); }
-// v364: זיכוי שבו מודפסת הנחה כללית על כל התעודה, בנפרד מהשורות (שורות -60, -40,
-// הנחה 5, לפני מע״מ -95). שרת v148 מקבל נייר כזה — החשבון שלו נכון — אבל כאן כל
-// זיכוי נבדק מול החוסר לפי שורות המוצרים, וההנחה לא שייכת לשום מוצר, ולכן אי אפשר
-// לצרף אותו כאן. צילום חוזר היה קורא שוב את אותו נייר (בתשלום) ומגיע לאותה תוצאה
-// בלי סוף — ולכן ההודעה לא מבקשת לצלם: מסירים את הזיכוי ורושמים את הסכום שלו בתעודה
-// השמורה ("הגיע זיכוי" — הזיכוי הישן לפי סכום בלבד, shortCreditNotes).
-const DELIVERY_CREDIT_DOC_DISCOUNT_PROBLEM = 'בזיכוי הזה יש הנחה כללית על כל התעודה, ולכן אי אפשר לצרף אותו כאן. צילום נוסף לא יעזור. הסר אותו וסיים את הקליטה. אחר כך לחץ למעלה על "תעודות", פתח את התעודה ולחץ "הגיע זיכוי". הקלד את הסכום לפני מע״מ, כמו בנייר.';
+const DELIVERY_CREDIT_DOC_DISCOUNT_PROBLEM = 'בזיכוי יש הנחה כללית. הסר אותו ורשום את הסכום לפני מע״מ בקליטה השמורה ב«הגיע זיכוי».';
 function deliveryCreditPaperCheck(paper, pageCount) {
   const cents = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : null;
-  if (!paper || !Array.isArray(paper.rows) || !paper.rows.length) return 'לא נקראו שורות הזיכוי. צלם שוב את כל התעודה.';
-  if (paper.pageCount !== pageCount) return 'חסר עמוד בזיכוי. צלם את כל העמודים יחד.';
+  if (!paper || !Array.isArray(paper.rows) || !paper.rows.length) return 'לא נקראו שורות הזיכוי.';
+  if (paper.pageCount !== pageCount) return 'חסר עמוד בזיכוי.';
   const subtotal = cents(paper.subtotalExVat);
-  if (subtotal == null || subtotal >= 0) return 'לא נקרא סכום זיכוי שלילי לפני מע״מ. ודא שצילמת את תעודת הזיכוי ולא את חשבונית המשלוח.';
+  if (subtotal == null || subtotal >= 0) return 'לא נקרא סכום זיכוי שלילי לפני מע״מ. בדוק את הזיכוי מול הנייר.';
   let sum = 0, units = 0;
   for (const row of paper.rows) {
     const amount = cents(row.lineTotalExVat), qty = Math.abs(row.quantity);
     if (amount == null || amount >= 0 || !Number.isSafeInteger(qty) || qty <= 0 ||
-        !Number.isInteger(row.sourcePage) || row.sourcePage < 1 || row.sourcePage > pageCount) return 'חסרה קריאה ברורה של כמות או סכום באחת משורות הזיכוי. צלם שוב.';
+        !Number.isInteger(row.sourcePage) || row.sourcePage < 1 || row.sourcePage > pageCount) return 'חסרה קריאה ברורה של כמות או סכום באחת משורות הזיכוי.';
     sum += amount;
     if (!/פ.?קדון/.test(String(row.description || ''))) units += qty;
   }
@@ -1747,15 +1707,13 @@ function deliveryCreditPaperCheck(paper, pageCount) {
   // על ערכים מוחלטים (הנחה שנקראה בלי מינוס נחשבת גם היא).
   const discount = Math.abs(cents(paper.documentDiscountExVat) || 0);
   const discountSeparate = sum !== subtotal && discount > 0 && Math.abs(sum) - discount === Math.abs(subtotal);
-  if (sum !== subtotal && !discountSeparate) return 'סכום שורות הזיכוי אינו תואם לסיכום המודפס. צלם שוב את הסיכום והשורות.';
-  if (paper.printedUnits != null && Math.abs(paper.printedUnits) !== units) return 'כמויות הזיכוי אינן תואמות לסך היחידות המודפס. בדוק את הצילום.';
+  if (sum !== subtotal && !discountSeparate) return 'סכום שורות הזיכוי אינו תואם לסיכום המודפס.';
+  if (paper.printedUnits != null && Math.abs(paper.printedUnits) !== units) return 'כמויות הזיכוי אינן תואמות לסך היחידות המודפס. בדוק מול הנייר.';
   if (paper.printedLines != null && paper.printedLines !== paper.rows.length) return 'מספר שורות הזיכוי אינו תואם לסיכום המודפס.';
   // v364: בזיכוי מדפיסים לעיתים את המע״מ ואת הסה״כ בלי מינוס. הבדיקה כאן
   // בודקת רק את החשבון (|לפני מע״מ| + |מע״מ| = |סה״כ|); הסימן השלילי של
   // הסיכום ושל כל שורה עדיין חובה למעלה — נייר חיובי לעולם אינו הופך לזיכוי.
-  if (cents(paper.vatAmount) != null && cents(paper.totalInclVat) != null && Math.abs(subtotal) + Math.abs(cents(paper.vatAmount)) !== Math.abs(cents(paper.totalInclVat))) return 'סכומי הזיכוי לפני ואחרי מע״מ אינם תואמים. בדוק את הצילום.';
-  // v364: רק נייר שכל שאר הבדיקות שלו עברו מקבל "צילום נוסף לא יעזור"; קריאה שנסגרת
-  // דרך ההנחה אבל סותרת ביחידות/בשורות/במע״מ היא קריאה שגויה, ועדיין מבקשת צילום חוזר.
+  if (cents(paper.vatAmount) != null && cents(paper.totalInclVat) != null && Math.abs(subtotal) + Math.abs(cents(paper.vatAmount)) !== Math.abs(cents(paper.totalInclVat))) return 'סכומי הזיכוי לפני ואחרי מע״מ אינם תואמים. בדוק מול הנייר.';
   if (discountSeparate) return DELIVERY_CREDIT_DOC_DISCOUNT_PROBLEM;
   return '';
 }
@@ -1783,22 +1741,6 @@ function deliveryCreditDuplicate(c) {
   return !!key && (receiptDeliveryCredits.some(other => other !== c && String(other.number || '').replace(/\s/g, '') === key) ||
     receipts.some(rc => rc.id !== (receiptAttachTarget && receiptAttachTarget.id) && (rc.shortCreditNotes || []).some(n => String(n.number || '').replace(/\s/g, '') === key)));
 }
-// ===== v365: זיכוי מאומת מצורף לבד =====
-// מהשטח (גיבוי החנות, קליטה של 25.9.2026, אפליקציה v364 / שרת v148): זיכוי 22229080
-// (פתק אחד, 2 שורות) נקרא בשתי קריאות זולות שהסכימו על הכול — שורות 'agreed', סיכום בלי
-// מחלוקת, שני המוצרים זוהו בשרת (model_consensus), המספר נקרא, הסכומים שליליים והחשבון
-// מדויק. ובכל זאת הכרטיס שאל "האם זה זיכוי על חוסר במשלוח הנוכחי?" והציג שדה ברקוד מתחת
-// לכל שורה. החלטת בעל העסק: זיכוי מהנהג הוא תמיד חלק מהמשלוח הנוכחי — הוא מגיע יחד עם
-// התעודות, לא זיכוי נפרד על משהו אחר — ולכן אין מה לאשר תעודה-תעודה. מעכשיו:
-// • זיכוי שהקריאה שלו אומתה (deliveryCreditReviewReasons ריק: הסיכום וכל שורה מוסכמים בין
-//   הקריאות, כל מוצר זוהה בשרת, יש מספר, לא כפול, ובדיקת הנייר עברה) מצורף לבד בסוף
-//   deliveryCreditRead — ורק שם. autoConfirmed: true נשמר לביקורת (גם בתעודה השמורה).
-//   שחזור טיוטה, סנכרון ענן ורינדור לעולם לא מאשרים: זיכוי מאושר חוזר כמו שנשמר.
-// • זיכוי שלא אומת נשאר לבדיקה, והכרטיס אומר בשורה אחת למה (מוצר שלא זוהה, מספר שלא
-//   נקרא, קריאות שלא הסכימו, מספר כפול). שדה ברקוד מוצג רק בשורה בלי מוצר; בשורה מזוהה
-//   יש קישור "תקן ברקוד" שפותח אותו (c.editBarcode — מצב תצוגה בלבד, לא נשמר).
-// • הכסף לא משתנה: הכיסוי מול החוסר, החסימה בסיום על זיכוי שלא תואם לחוסר, והכללים של
-//   deliveryCreditCoverage נשארו כפי שהיו. "הסר זיכוי" ו"תקן פרטי זיכוי" נשארים בכרטיס.
 // שמות השדות של סיכום התעודה, לשורת ההסבר בזיכוי ובפאנל אימות הסיכום של החשבונית.
 // v365: invoiceNumber — שרת v149 משווה את מספר הזיכוי בין הקריאות (בזיכוי בלבד) ומכניס
 // אותו ל-issues כשאף קריאה אחרת לא ראתה אותו מספר; בחשבונית השדה הזה לא נכנס ל-issues.
@@ -1862,8 +1804,7 @@ function deliveryCreditNumberUnsupported(c) {
   if (!Array.isArray(support)) return 'מספר הזיכוי לא אומת בשרת — בדוק אותו מול הנייר';
   return support.length || (Array.isArray(proof.issues) && proof.issues.includes('invoiceNumber')) ? '' : 'הקריאות לא הסכימו על מספר הזיכוי — בדוק מול הנייר';
 }
-// v365: למה הזיכוי לא צורף לבד. רשימה ריקה = מצרפים לבד (deliveryCreditRead). כל סיבה היא
-// משפט פשוט לעובד; הכרטיס מציג אותן בשורה אחת (חוץ מ-duplicate, שכבר יש לו שורה משלו).
+// Explain any review still required for a saved credit.
 function deliveryCreditReviewReasons(c) {
   const reasons = [];
   if (!c || !c.paper) return reasons;
@@ -1895,73 +1836,6 @@ function deliveryCreditConfirm(id) {
   pendingReceipt = null; saveReceiptDraft(); renderReceiving();
   showToast('הזיכוי צורף ✓', null, null, 3200); return true;
 }
-function deliveryCreditInvalidate(c) {
-  c.paper = null; c.status = 'capture'; c.error = ''; c.errorKind = ''; c.errorDetail = ''; c.confirmedAt = null; c.confirmedSignature = null;
-  c.barcodes = []; pendingReceipt = null;
-  c.autoConfirmed = false; c.editBarcode = []; // v365
-  c.resume = null; // v364: צילום חדש (או חלק נוסף) — הקריאה הקודמת כבר לא שלו
-}
-function deliveryCreditOpenPage(id, pageIndex) {
-  const c = deliveryCreditFind(id), page = c && c.pages[pageIndex];
-  // v364: עמוד זיכוי נפתח לבדיקה גם בזמן שהחשבונית נקראת ברקע (aiScanBusy).
-  // עד v363 החלון לא נפתח אז, ושום דבר לא פתח אותו אחר כך — הזיכוי נתקע.
-  // עמודי החשבונית נשארים נעולים כמו קודם; זיכוי שמוכן או נקרא עכשיו — לא נפתח.
-  if (!page || aiOrientationBusy || deliveryCreditBusy(c)) return false;
-  aiOrientationSession = { page, reviewOnly: !!c.paper, cropMode: false };
-  $('aiOrientationModal').classList.remove('hidden'); $('aiOrientationModal').classList.add('flex');
-  aiSetOrientationBusy(false); aiPaintOrientationReview(); return true;
-}
-// v364: replace=true — "צלם את הזיכוי מחדש". הצילומים הקיימים מוחלפים רק אחרי
-// שהצילום החדש הוכן בהצלחה; כישלון בהכנה משאיר אותם כמו שהם.
-async function deliveryCreditAddFiles(id, files, replace = false) {
-  if (!canEditDraft('receiving')) return;
-  const c = deliveryCreditFind(id);
-  if (!c || !files || !files.length || deliveryCreditBusy(c) || receiptFinalizing) return false;
-  const slots = replace ? 4 : 4 - c.pages.length;
-  if (slots <= 0) { showToast('עד 4 עמודים לתעודת זיכוי', null, null, 2500); return false; }
-  c.status = 'preparing'; saveReceiptDraft(); renderReceiving();
-  try {
-    const pages = [];
-    // v364: פתק זיכוי ארוך וצר מקבל תקציב שטח במקום תקרת צלע ארוכה (ראה AI_CREDIT_MAX_PIXELS).
-    for (const file of Array.from(files).slice(0, slots)) pages.push(await aiCompressInvoiceImage(file, false, AI_CREDIT_MAX_PIXELS));
-    if (deliveryCreditFind(id) !== c || !canEditDraft('receiving',true)) return false;
-    if (replace && aiOrientationSession && c.pages.includes(aiOrientationSession.page)) aiCloseOrientationReview();
-    deliveryCreditInvalidate(c); if (replace) c.pages = []; c.pages.push(...pages); c.pageCount = c.pages.length;
-    // v366: זיכוי מהנהג שייך לקליטה עם תעודה. מי שמצלם זיכוי במסך הצילום של קליטה שנפתחה
-    // ב"אין תעודה בכלל" (וחזרה לצילום) אומר בזה שיש נייר — הדגל יורד כאן, ולא רק ב"התחל":
-    // כך הכרטיס נראה גם אחרי "הקלדת סכום ויחידות ידנית" (כבר במסך "נתוני התעודה", ואחרי
-    // "התחל קליטה") ואחרי רענון, והסיום דורש סכום
-    // תעודה במקום לשמור "בלי תעודה" עם זיכוי סמוי (או לפתוח מסך התאמה מול תעודה ₪0).
-    // הדגל יורד רק כשצילום באמת נוסף — לא בלחיצה על הכפתור הירוק: מצלמה שבוטלה משאירה
-    // כרטיס ריק, וקליטה בלי תעודה נשארת כזאת (הסיום שלה לא ידרוש פתאום סכום תעודה שאין).
-    receiptNoDoc = false;
-    saveReceiptDraft(); renderReceiving();
-    // v364: פותחים לבדיקה את הצילום שזה עתה צולם לזיכוי הזה — גם כשהחשבונית
-    // נקראת ברקע. אם חלון אחר כבר פתוח, התור הרגיל ימשיך אחריו.
-    const next = c.pages.findIndex(p => !p.orientationConfirmed);
-    if (aiOrientationSession || next === -1 || !deliveryCreditOpenPage(id, next)) aiOpenNextUnconfirmedOrientation();
-    return true;
-  } catch (error) {
-    if (deliveryCreditFind(id) === c) {
-      // v364: 'part' = חלק נוסף של פתק ארוך לא הוכן; החלקים שכבר אושרו נשמרים,
-      // והפעולה הראשית היא לצלם שוב את החלק הבא — לא להחליף את כל הזיכוי.
-      c.status = 'error'; c.errorKind = !replace && c.pages.length ? 'part' : 'photo'; c.error = 'לא הצלחנו להכין את הצילום. צלם שוב.';
-      // v364: אחרי רענון pageCount עוד סופר את הצילום שאבד. הצילום החדש נכשל, אז אין עכשיו
-      // שום צילום — מאפסים, כדי שהכרטיס יראה את השגיאה החדשה ולא את הודעת הרענון.
-      c.pageCount = c.pages.length;
-      c.errorDetail = String((error && error.message) || '').slice(0, 200); saveReceiptDraft(); renderReceiving();
-    }
-    return false;
-  }
-}
-// v364: נקודת הכניסה לקריאת זיכוי. עוברת באותו תור של קריאה-אחת-בתשלום כמו
-// החשבונית (הזיכוי ממתין לתעודה שבקריאה, ולהפך), ומחממת את החיבור ב-GET
-// /health בתוך התור, רגע לפני ההעלאה. עד v363 ה-POST יצא על חיבור ישן בלי
-// חימום — ובאייפון זה "Load failed" מיידי. options: onProgress(text),
-// onWaiting(kind) (רק אם באמת צריך לחכות; kind = למי), onStart(), isCancelled(), getToken(force).
-async function deliveryCreditTransport(token, pages, options = {}) {
-  return aiRequestSingleDocScan(token, pages, { amount: null, units: null }, { ...options, documentKind: 'credit', warmUp: true });
-}
 // v364: הכרטיס שבו העובד מקליד עכשיו מספר זיכוי או ברקוד (השדה הממוקד בתוך
 // #rcDeliveryCredits), או null. מי שבונה מחדש את המסך בזמן כזה מוחק את מה שהוקלד.
 function deliveryCreditEditingCard(host = $('rcDeliveryCredits')) {
@@ -1970,17 +1844,12 @@ function deliveryCreditEditingCard(host = $('rcDeliveryCredits')) {
     && /^delivery-credit-(number|barcode)$/.test(active.dataset.role || '') && typeof active.closest === 'function'
     ? active.closest('[data-delivery-credit]') : null;
 }
-// v364: עדכון קל של כרטיסי הזיכוי בלבד (תור, התקדמות), בלי לרנדר את כל מסך
-// הקליטה — הסורק ושדה הכמות הפעיל נשארים כמו שהם.
+// Refresh legacy credit cards without disturbing quantity entry.
 function deliveryCreditRefreshCards() {
   const host = currentView === 'receiving' ? $('rcDeliveryCredits') : null;
   const html = host ? deliveryCreditsHtml() : '';
   if (!host || !html) return;
-  // v364: אם העובד מקליד עכשיו מספר זיכוי או ברקוד בכרטיס של זיכוי אחר, הכרטיס הזה
-  // לא נבנה מחדש — אחרת הטקסט שהקליד נמחק, המקלדת נסגרת, ובכרום אף נשמר חצי מהטקסט
-  // (שדה ממוקד שמוסר יורה change). שאר הכרטיסים (ובהם הזיכוי שבקריאה) מתעדכנים כרגיל,
-  // והכרטיס שבעריכה מתעדכן ברינדור הבא. מספר הכרטיסים לא משתנה באמצע קריאה —
-  // הוספה והסרה של זיכוי עוברות ב-renderReceiving.
+  // Leave any other card currently being edited in place.
   const editing = deliveryCreditEditingCard(host);
   if (!editing) { host.outerHTML = html; return; }
   receiptDeliveryCredits.forEach(c => {
@@ -1988,216 +1857,15 @@ function deliveryCreditRefreshCards() {
     if (card && card !== editing) card.outerHTML = deliveryCreditCardHtml(c);
   });
 }
-function deliveryCreditPaperError(message) {
-  const error = new Error(message); error.creditPaper = true; return error;
-}
-// v364: collect=true — "אסוף את הקריאה": זיכוי שהצילומים שלו אבדו ברענון, אבל מפתח
-// הקריאה ששולמה נשמר בטיוטה המקומית (c.resume). נשלח רק גוף האיסוף, בלי צילומים,
-// באותו תור ואותו חימום; הצלחה ממשיכה לבדיקה הרגילה (בדיקת הנייר לא צריכה צילום).
-async function deliveryCreditRead(id, collect = false) {
-  if (!canEditDraft('receiving')) return;
-  const c = deliveryCreditFind(id);
-  if (!c || c.paper || deliveryCreditBusy(c) || receiptFinalizing) return false;
-  if (collect ? !deliveryCreditCollectable(c) : (!c.pages.length || c.pages.some(p => !p.orientationConfirmed))) return false;
-  if (!auth || !auth.currentUser) { showToast('המתן לחיבור המאובטח ונסה שוב', null, null, 3000); return false; }
-  c.status = 'reading'; c.error = ''; c.errorKind = ''; c.errorDetail = ''; c.waiting = false; c.progress = '';
-  saveReceiptDraft(); renderReceiving();
-  const current = () => deliveryCreditFind(id) === c && canEditDraft('receiving',true);
-  try {
-    const token = await auth.currentUser.getIdToken();
-    if (!current()) return false;
-    // The existing OCR endpoint preserves signed paper values. Keep this result
-    // separate from invoice-only anchors, retries, product counts and pricing.
-    // v364: c.waiting = הזיכוי ממתין בתור לקריאה אחרת בתשלום, ו-c.waitingFor —
-    // למה: 'invoice' (החשבונית), 'credit' (זיכוי אחר) או null (כמה סוגים);
-    // c.progress = הודעת התקדמות/חיבור מחדש של הזיכוי עצמו (לעולם לא aiScanProgressText).
-    // v364: onUpload — מפתח הקריאה נשמר על הזיכוי (c.resume = { scanKey, at }) רגע לפני
-    // ההעלאה, בטיוטה המקומית בלבד, וגם זה רק מול שרת שאוסף (scanResume). אחרי רענון
-    // באמצע הקריאה הזיכוי מציע "אסוף את הקריאה" בחינם במקום צילום וקריאה בתשלום.
-    // at נשאר של ההעלאה הראשונה במפתח הזה (איסוף חוזר לא מאריך את חייו).
-    const result = await deliveryCreditTransport(token, collect ? [] : c.pages, {
-      ...(collect ? { resumeKey: c.resume.scanKey } : {}),
-      isCancelled: () => !current(),
-      getToken: force => auth.currentUser.getIdToken(force),
-      onWaiting: kind => { if (current()) { c.waiting = true; c.waitingFor = kind || null; deliveryCreditRefreshCards(); } },
-      onStart: () => { if (current() && c.waiting) { c.waiting = false; deliveryCreditRefreshCards(); } },
-      onProgress: text => { if (current()) { c.progress = String(text || ''); deliveryCreditRefreshCards(); } },
-      onUpload: ({ scanKey, resumable }) => {
-        if (!current()) return;
-        c.resume = !resumable ? null : c.resume && c.resume.scanKey === scanKey ? c.resume : { scanKey, at: Date.now() };
-        saveReceiptDraft();
-      }
-    });
-    if (!current()) return false;
-    c.waiting = false; c.progress = ''; c.resume = null; // v364: תוצאת הקריאה הגיעה — אין עוד מה לאסוף
-    const docs = result.scan && result.scan.documents || [];
-    if (docs.length !== 1) throw deliveryCreditPaperError('לא התקבלה תעודת זיכוי יחידה. צלם כל תעודת זיכוי בנפרד.');
-    // v364: באיסוף אחרי רענון אין צילומים — מספר העמודים הוא זה שנשמר בטיוטה.
-    c.pageCount = collect ? Number(c.pageCount) || 0 : c.pages.length; c.paper = cloneSafe(docs[0].__pricePaper || docs[0]);
-    const problem = deliveryCreditPaperCheck(c.paper, c.pageCount);
-    if (problem) { c.paper = null; throw deliveryCreditPaperError(problem); }
-    c.number = String(c.paper.invoiceNumber || '').trim(); c.barcodes = []; c.status = 'review';
-    c.scanAudit = { requestId: result.requestId || null, model: result.model || null, scanAudit: result.scanAudit || null };
-    // v365: זיכוי מאומת מצורף לבד — כאן בלבד, בסוף הקריאה (גם באיסוף אחרי רענון), ולעולם
-    // לא בשחזור טיוטה או בסנכרון ענן. הסיבות שמשאירות זיכוי לבדיקה — deliveryCreditReviewReasons.
-    c.autoConfirmed = false; c.editBarcode = [];
-    if (!deliveryCreditReviewReasons(c).length) {
-      c.status = 'confirmed'; c.confirmedAt = Date.now(); c.confirmedSignature = deliveryCreditSignature(c); c.autoConfirmed = true;
-      pendingReceipt = null;
-      showToast('הזיכוי צורף ✓', null, null, 3200);
-    }
-    // v364: הקריאה מסתיימת ברקע, בזמן שהעובד אולי מקליד כמות — רק כרטיסי הזיכוי
-    // מתעדכנים, בלי לבנות מחדש את כל מסך הקליטה (שדה הכמות הפעיל נשאר).
-    saveReceiptDraft(); deliveryCreditRefreshCards();
-    // v365: זיכוי שצורף לבד משנה גם את סרגל ההתקדמות הדביק ואת הסה"כ — "פער ₪…", "יש זיכוי
-    // שעדיין דורש אישור או תיקון" ו"בזיכוי ✓" צוירו כשהקריאה יצאה (renderReceiving למעלה,
-    // הזיכוי עוד לא היה מאושר), והכרטיס שמתחתיהם כבר אומר "זיכוי שאושר". מרעננים רק אותם
-    // (נקודת הרענון של v234: rcProgress, rcTotals, rcCount — כמו בהקלדת כמות), בלי לבנות
-    // את המסך: שדה הכמות הפעיל וכרטיס זיכוי שבעריכה נשארים. זיכוי שנשאר לבדיקה לא משנה
-    // את הסרגל (הוא כבר אמר שיש זיכוי שממתין), ולכן אין רענון; מחוץ למסך הקליטה אין מה לרענן.
-    if (c.autoConfirmed && currentView === 'receiving') refreshReceiptTotals();
-    return true;
-  } catch (error) {
-    if (current()) {
-      // v364: סוג התקלה קובע מה מציעים לעובד: network = אותו צילום שוב (נאסף
-      // בלי תשלום נוסף כשהשרת תומך), paper = לצלם שוב, service = לנסות בעוד רגע.
-      c.status = 'error'; c.waiting = false; c.progress = '';
-      const code = String((error && error.code) || ''), message = String((error && error.message) || '');
-      // v364: המפתח נמחק רק כשהקריאה הסתיימה בתוצאה שהוצגה (נייר) או כשהתעבורה שכחה אותו
-      // (resumable === false). כשל לפני שהמפתח נקבע (חימום, תור) לא אומר עליו כלום.
-      if (error && (error.creditPaper || error.resumable === false)) c.resume = null;
-      // v364: 'discount' = זיכוי עם הנחה כללית (DELIVERY_CREDIT_DOC_DISCOUNT_PROBLEM) — אין צילום חוזר.
-      // resumable === true (למשל איסוף שסורב באימות): הקריאה ששולמה עוד בשרת — כמו נתק:
-      // "נסה שוב" (או "אסוף את הקריאה" אחרי רענון) אוסף אותה בלי תשלום נוסף.
-      c.errorKind = error && error.creditPaper ? (message === DELIVERY_CREDIT_DOC_DISCOUNT_PROBLEM ? 'discount' : 'paper')
-        : error && (error.networkFailure || error.resumable === true || code === 'auth/network-request-failed') ? 'network' : 'service';
-      // v364: השורה הראשית תמיד בעברית. הודעה שלא נכתבה באפליקציה — Firebase
-      // (חידוש האימות בלי קליטה), הודעת OpenAI שהשרת מעביר ב-openai_error, או
-      // תקלת קוד — עוברת כלשונה רק לשורה הטכנית הקטנה.
-      const foreign = !(error && error.creditPaper) && (code === 'openai_error' || !/[֐-׿]/.test(message));
-      c.error = !foreign ? message
-        : c.errorKind === 'network' ? 'אין חיבור יציב. בדוק שיש קליטה ונסה שוב.'
-        : code.startsWith('auth/') ? 'האימות המאובטח נכשל. רענן את האפליקציה ונסה שוב.'
-        : code === 'openai_error' ? 'לא הצלחנו לקרוא את הזיכוי כרגע. נסה שוב בעוד רגע.'
-        : 'קריאת הזיכוי נכשלה. נסה שוב.';
-      c.errorDetail = String((error && error.detail) || (foreign && code !== 'openai_error' && message) || code).slice(0, 200);
-      saveReceiptDraft(); deliveryCreditRefreshCards();
-    }
-    return false;
-  }
-}
-// ===== v364: זיכוי מהנהג נקרא אוטומטית אחרי אישור הצילום =====
-// דיווח מהשטח (אייפון, v363): בזמן שהחשבונית נקראה ברקע העובד צילם את פתק
-// הזיכוי (פתק תרמי ארוך וצר), אישר את הכיוון, נדרש ללחוץ על כפתור נפרד
-// "פענח את הזיכוי" — והקריאה נכשלה מיד: "הרשת נכשלה אחרי 1 ניסיונות — Load
-// failed". התיקון של התעבורה (חימום, תור, מפתח קריאה) נמצא ב-aiRequestSingleDocScan.
-// כאן — מה שהעובד רואה:
-// • הטריגר האוטומטי היחיד לקריאה בתשלום: אישור העמוד האחרון של הזיכוי בחלון
-//   בדיקת התמונה ("אשר וקרא את הזיכוי") — deliveryCreditAutoRead. לעולם לא
-//   מרינדור, שמירה, שחזור טיוטה, סנכרון ענן, מחיקה/ביטול או צפייה בצילום.
-// • פתק ארוך בכמה חלקים (נדיר): "הפתק ארוך? צלם עוד חלק" מאשר את החלק בלי
-//   לקרוא ופותח את המצלמה; הקריאה יוצאת כשהחלק האחרון מאושר.
-// • עמוד זיכוי נפתח לבדיקה גם בזמן שהחשבונית נקראת; הקריאה עצמה ממתינה בתור
-//   לחשבונית, והכרטיס אומר זאת.
-// • בכרטיס פעולה ראשית אחת לכל מצב. "נסה שוב" שולח את אותם צילומים (בשרת v148
-//   זה אוסף את הקריאה שכבר רצה, בלי לשלם שוב). "צלם את הזיכוי מחדש" מחליף את
-//   הצילומים רק אחרי שהחדש הוכן. הודעת הדפדפן (Load failed) — שורה טכנית קטנה.
-function deliveryCreditAutoRead(c) {
-  if (!canEditDraft('receiving')) return;
-  if (!c || deliveryCreditFind(c.id) !== c || c.paper || deliveryCreditBusy(c) || receiptFinalizing
-    || !c.pages.length || c.pages.some(p => !p.orientationConfirmed)) return false;
-  deliveryCreditRead(c.id);
-  return true;
-}
-// iOS פותח את המצלמה רק מתוך לחיצה של המשתמש — לכן הפתיחה נעשית ברצף הלחיצה.
-function deliveryCreditClickInput(inputId) {
-  const input = $(inputId);
-  if (input && typeof input.click === 'function') input.click();
-}
-// צילומים שכבר לא בזיכרון: אחרי רענון/שחזור מהענן התמונות לא נשמרות (כמו
-// בחשבונית), ולכן אין "נסה שוב" — רק צילום מחדש.
-function deliveryCreditPhotosLost(c) {
-  return !c.pages.length && (c.status === 'interrupted' || (c.status === 'error' && c.errorKind !== 'photo') || Number(c.pageCount) > 0);
-}
-function deliveryCreditNoticeHtml(c) {
-  const spin = '<i class="fa-solid fa-circle-notch fa-spin"></i> ';
-  if (c.status === 'preparing') return '<p role="status" class="mt-3 text-blue-700 font-bold">' + spin + 'מכין את הצילום…</p>';
-  // v366: במסך הצילום עוד אין סורק מוצרים — שם ממשיכים לצלם תעודות ולוחצים "התחל קליטת מוצרים".
-  const goOn = receivingPhotoGateShown() ? ' אפשר להמשיך לצלם.' : ' אפשר להמשיך לסרוק מוצרים.';
-  if (c.status === 'reading') return '<p role="status" class="mt-3 text-blue-700 font-bold">' + spin +
-    // v364: ההמתנה נקראת בשם של מה שבאמת רץ לפניו — החשבונית, זיכוי אחר, או סתם קריאה קודמת.
-    (!c.waiting ? 'קורא את הזיכוי…'
-      : (c.waitingFor === 'invoice' ? 'הזיכוי ייקרא אחרי התעודה.'
-        : c.waitingFor === 'credit' ? 'הזיכוי ייקרא אחרי הזיכוי הקודם.'
-        : 'הזיכוי ייקרא בעוד רגע.')) + goOn + '</p>' +
-    (c.progress ? '<p class="mt-1 text-sm font-bold text-blue-700">' + htmlEscape(c.progress) + '</p>' : '');
-  if (c.paper) return '';
-  // v364: זיכוי עם הנחה כללית — ההסבר נשאר גם אחרי רענון (הצילום ממילא לא נחוץ יותר).
-  if (c.status === 'error' && c.errorKind === 'discount') return '<p class="mt-2 text-amber-800 font-bold">' + htmlEscape(c.error) + '</p>';
-  // v364: הצילום אבד ברענון, אבל הקריאה ששולמה אולי מחכה בשרת — אוספים אותה בחינם.
-  if (deliveryCreditCollectable(c)) return '<p class="mt-2 text-amber-800 font-bold">התשובה עוד לא הגיעה. לחץ "אסוף את הקריאה" (בלי תשלום נוסף).</p>' +
-    (c.status === 'error' && c.errorDetail ? '<p class="mt-1 text-[11px] text-slate-400" dir="ltr">' + htmlEscape(c.errorDetail) + '</p>' : '');
-  if (deliveryCreditPhotosLost(c)) return '<p class="mt-2 text-amber-800 font-bold">' +
-    htmlEscape(c.status === 'error' && c.errorKind === 'paper' && c.error ? c.error : 'קריאת הזיכוי לא הושלמה והצילום לא נשמר. צלם אותו שוב.') + '</p>';
-  if (!c.error) return '';
-  return '<p class="mt-2 text-amber-800 font-bold">' + htmlEscape(c.error) + '</p>' +
-    (c.errorDetail ? '<p class="mt-1 text-[11px] text-slate-400" dir="ltr">' + htmlEscape(c.errorDetail) + '</p>' : '');
-}
-// הכפתורים של זיכוי שעוד לא נקרא: פעולה ראשית אחת לכל מצב.
-function deliveryCreditCaptureHtml(c) {
-  const id = c.id;
-  const button = (role, text, main, extra = '') => '<button data-role="' + role + '" data-id="' + id + '"' + extra + ' class="btn-tap w-full ' +
-    (main ? 'bg-emerald-600 text-white rounded-xl py-3 mt-2 font-black' : 'py-2 text-sm font-bold text-slate-600') + '">' + text + '</button>';
-  const inputs = '<input id="creditCam_' + id + '" data-role="delivery-credit-file" data-id="' + id + '" type="file" accept="image/*" capture="environment" class="hidden">' +
-    '<input id="creditRetake_' + id + '" data-role="delivery-credit-file" data-replace="1" data-id="' + id + '" type="file" accept="image/*" capture="environment" class="hidden">' +
-    '<input id="creditFile_' + id + '" data-role="delivery-credit-file" data-id="' + id + '" type="file" accept="image/*" multiple class="hidden">';
-  const more = c.pages.length && c.pages.length < 4 ? button('delivery-credit-camera', 'הזיכוי ארוך? הוסף עוד צילום', false) : '';
-  // v364: זיכוי עם הנחה כללית — הפעולה היחידה היא להסיר אותו. אין צילום חוזר, אין קריאה
-  // חוזרת ואין צילום נוסף: כל אחד מהם הוא קריאה בתשלום שתגיע לאותה תוצאה.
-  if (c.status === 'error' && c.errorKind === 'discount') return button('delivery-credit-remove', 'הסר את הזיכוי', true);
-  // v364: "אסוף את הקריאה" שולח רק את המפתח (בלי צילומים ובלי תשלום); צילום מחדש — דרך שנייה.
-  if (!c.pages.length && deliveryCreditCollectable(c)) return inputs + button('delivery-credit-collect', 'אסוף את הקריאה', true) +
-    button('delivery-credit-retake', 'צלם את הזיכוי מחדש', false);
-  if (!c.pages.length) return inputs + (deliveryCreditPhotosLost(c)
-    ? button('delivery-credit-retake', 'צלם את הזיכוי מחדש', true)
-    : button('delivery-credit-camera', 'צלם את תעודת הזיכוי', true) + button('delivery-credit-gallery', 'בחר צילום מהגלריה', false));
-  const unchecked = c.pages.findIndex(p => !p.orientationConfirmed);
-  if (unchecked !== -1) return inputs + button('delivery-credit-page', 'בדוק ואשר את הצילום', true, ' data-page="' + unchecked + '"') + more;
-  if (c.status === 'error' && c.errorKind === 'part') return inputs +
-    button('delivery-credit-camera', 'צלם שוב את החלק הבא', true) +
-    button('delivery-credit-read', 'קרא את הזיכוי', false) + button('delivery-credit-retake', 'צלם את הזיכוי מחדש', false);
-  if (c.status === 'error' && (c.errorKind === 'paper' || c.errorKind === 'photo')) return inputs +
-    button('delivery-credit-retake', 'צלם את הזיכוי מחדש', true) +
-    button('delivery-credit-read', c.errorKind === 'paper' ? 'נסה לקרוא שוב את אותו צילום' : 'קרא את הזיכוי', false) + more;
-  if (c.status === 'error') return inputs + button('delivery-credit-read', 'נסה שוב', true) +
-    button('delivery-credit-retake', 'צלם את הזיכוי מחדש', false) + more;
-  // כל הצילומים אושרו אבל הקריאה לא יצאה (החיבור המאובטח לא היה מוכן, נמחק עמוד נוסף…).
-  return inputs + button('delivery-credit-read', 'קרא את הזיכוי', true) + more;
-}
-function deliveryCreditAction(role, id, page, row) {
+function deliveryCreditAction(role, id, row) {
   if (!canEditDraft('receiving')) return;
   if (receiptFinalizing) return;
-  if (role === 'delivery-credit-add') {
-    if (receiptDeliveryCredits.length >= 4 || !deliveryCreditsAllowed()) return; // v366: הכפתור ממילא לא מוצג כשאסור — שמירה כפולה
-    const c = { id: makeOperationId('delivery_credit'), pages: [], status: 'capture', pageCount: 0 };
-    // v366: הלחיצה רק פותחת כרטיס ומצלמה. "אין תעודה בכלל" (receiptNoDoc) יורד ב-deliveryCreditAddFiles,
-    // כשצילום באמת נוסף — מצלמה שבוטלה לא הופכת קליטה בלי תעודה לקליטה שדורשת סכום תעודה.
-    receiptDeliveryCredits.push(c); saveReceiptDraft(); renderReceiving(); $('creditCam_' + c.id).click(); return;
-  }
   const c = deliveryCreditFind(id); if (!c) return;
   if (role === 'delivery-credit-remove') {
     receiptDeliveryCredits = receiptDeliveryCredits.filter(x => x !== c); pendingReceipt = null;
-    aiScanDropCancelled(); // v364: קריאה שרצה לזיכוי הזה נעצרת, ומי שממתין אחריה לא מחכה לשווא
-    if (aiOrientationSession && c.pages.includes(aiOrientationSession.page)) aiCloseOrientationReview();
     saveReceiptDraft(); renderReceiving(); return;
   }
-  if (role === 'delivery-credit-camera') $('creditCam_' + id).click();
-  else if (role === 'delivery-credit-gallery') $('creditFile_' + id).click();
-  else if (role === 'delivery-credit-retake') deliveryCreditClickInput('creditRetake_' + id);
-  else if (role === 'delivery-credit-read') return deliveryCreditRead(id);
-  else if (role === 'delivery-credit-collect') return deliveryCreditRead(id, true);
-  else if (role === 'delivery-credit-page') deliveryCreditOpenPage(id, Number(page));
-  else if (role === 'delivery-credit-confirm') deliveryCreditConfirm(id);
+  if (role === 'delivery-credit-confirm') deliveryCreditConfirm(id);
   else if (role === 'delivery-credit-edit') { c.status = 'review'; c.confirmedAt = null; c.confirmedSignature = null; c.autoConfirmed = false; pendingReceipt = null; saveReceiptDraft(); renderReceiving(); }
   else if (role === 'delivery-credit-edit-barcode') {
     // v365: "תקן ברקוד" בשורה מזוהה — פותח את שדה הברקוד של השורה הזאת בלבד. מצב תצוגה
@@ -2211,18 +1879,14 @@ function deliveryCreditAction(role, id, page, row) {
 }
 // v364: כרטיס של זיכוי אחד — כדי ש-deliveryCreditRefreshCards יוכל לבנות מחדש כרטיס בודד.
 function deliveryCreditCardHtml(c) {
-  const busy = deliveryCreditBusy(c), rows = c.paper ? deliveryCreditRows(c) : [];
+  const rows = c.paper ? deliveryCreditRows(c) : [];
   const duplicate = deliveryCreditDuplicate(c);
-  const confirmed = c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !duplicate;
+  const confirmed = c.paper && c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !duplicate;
   const reasons = c.paper && !confirmed ? deliveryCreditReviewReasons(c).filter(r => r.code !== 'duplicate') : []; // v365
-  const pages = c.pages.map((p, i) => '<button data-role="delivery-credit-page" data-id="' + c.id + '" data-page="' + i + '" class="btn-tap border rounded-lg p-1"><img src="' + p.dataUrl + '" alt="עמוד בזיכוי" class="w-16 h-20 object-contain"><span class="text-xs">עמוד ' + (i + 1) + '</span></button>').join('');
   return (confirmed ? '<details data-delivery-credit="' + c.id + '" class="border border-emerald-200 rounded-xl mt-2 bg-white"><summary class="cursor-pointer p-3 text-sm font-black text-emerald-800">זיכוי שאושר · ₪' + fmtMoney(Math.abs(c.paper.subtotalExVat)) + ' לפני מע״מ · פרטים</summary><div class="px-3 pb-3">' : '<article data-delivery-credit="' + c.id + '" class="border-2 border-emerald-200 rounded-xl p-3 mt-3 bg-white">') + '<div class="flex justify-between gap-2"><b>' + (confirmed ? 'זיכוי שאושר למשלוח' : 'תעודת זיכוי מהנהג') + '</b>' +
     '<button data-role="delivery-credit-remove" data-id="' + c.id + '" class="btn-tap text-rose-700 text-sm font-bold">הסר זיכוי</button></div>' +
-    deliveryCreditNoticeHtml(c) +
     (duplicate ? '<p class="mt-2 text-amber-800 font-bold">מספר הזיכוי הזה כבר צורף. בדוק את המספר או הסר את הכפילות.</p>' : '') +
     (c.status === 'confirmed' && !confirmed && !duplicate ? '<p class="mt-2 text-amber-800 font-bold">פרטי המוצר השתנו. בדוק את הזיכוי ואשר שוב.</p>' : '') +
-    // v364: בזיכוי עם הנחה כללית לא מציגים את הצילום — סיבוב/חיתוך שלו הוא קריאה בתשלום לשווא.
-    (pages && !busy && !(c.status === 'error' && c.errorKind === 'discount') ? '<div class="flex gap-2 mt-2">' + pages + '</div>' : '') +
     (c.paper ? (confirmed ? '<p class="mt-2 font-black text-emerald-800">זיכוי מס׳ ' + htmlEscape(c.number) + ' · ₪' + fmtMoney(Math.abs(c.paper.subtotalExVat)) + ' לפני מע״מ</p>' :
       '<label class="block mt-3 text-sm font-bold">מספר תעודת הזיכוי<input data-role="delivery-credit-number" data-id="' + c.id + '" value="' + htmlEscape(c.number || '') + '" class="block w-full border rounded-lg p-2 mt-1" dir="ltr"></label>') +
       rows.map((row, i) => {
@@ -2246,34 +1910,8 @@ function deliveryCreditCardHtml(c) {
       // v365: הכרטיס אומר בשורה אחת למה הזיכוי לא צורף לבד (הכפילות כבר הוסברה למעלה).
       '<p data-credit-review-reason class="mt-3 text-sm font-bold text-amber-800">' + htmlEscape(reasons.length ? reasons.map(r => r.text).join(' · ') : 'בדוק את מספר הזיכוי, המוצרים והכמויות מול הנייר.') + '</p>' +
       '<p class="mt-1 text-sm">בדוק מול הנייר ואשר את הצירוף למשלוח.</p><button data-role="delivery-credit-confirm" data-id="' + c.id + '" class="btn-tap w-full bg-emerald-600 text-white rounded-xl py-3 mt-2 font-black">כן, צרף זיכוי של ₪' + fmtMoney(Math.abs(c.paper.subtotalExVat)) + ' למשלוח</button>') :
-      (!busy ? deliveryCreditCaptureHtml(c) : '')) + (confirmed ? '</div></details>' : '</article>');
+      '<p class="mt-2 text-amber-800 font-bold">הזיכוי בטיוטה לא נקרא. לחץ על «הסר זיכוי». אחרי שמירת הקליטה אפשר להזין את הסכום ב«הגיע זיכוי».</p>') + (confirmed ? '</div></details>' : '</article>');
 }
-// ===== v366: זיכוי מצלמים כבר במסך הצילום =====
-// דיווח מהשטח (אייפון, v365): במסך "שלב 1 · צילום תעודה" לא היה איפה לצלם את פתק
-// הזיכוי מהנהג — קודם מצלמים את התעודות, לוחצים "התחל קליטת מוצרים", ורק במסך
-// הקליטה מופיע הכפתור הירוק. הסיבה: אחרי "אין תעודה בכלל" (receiptNoDoc) חלק
-// הזיכויים נעלם מכל מסך — גם ממסך הצילום שאליו חוזרים ב"חזרה לצילום התעודה / גלריה"
-// (וגם אחרי רענון, כי הטיוטה שומרת את הדגל). מסך הצילום שהעובד ראה היה בדיוק זה:
-// עם "אין תעודה בכלל", בלי כפתור זיכוי.
-// הכלל מעכשיו:
-// • מסך הקליטה של קליטה בלי תעודה — בלי כפתור צילום זיכוי (אין נייר → אין חוסר לטעון עליו).
-//   "בלי תעודה" בפועל = הדגל דולק ועדיין לא הוקלד שום עוגן — בדיוק כמו savingNoDoc
-//   בסיום ו-noteBar במסך: מרגע ש"הנייר הגיע" והוקלד סכום, יש מול מה לטעון חוסר,
-//   והכפתור חוזר. זיכוי שכבר צורף מוצג תמיד (להסרה/תיקון), והסיום עוצר עם הסבר עד
-//   שיוסר או שיוקלדו נתוני התעודה (finishReceipt) — מצב שמגיע רק מטיוטה ישנה (ראה למטה).
-// • מסך הצילום — תמיד עם כפתור הזיכוי: מי שמצלם נייר, לקליטה שלו יהיה נייר — ולכן
-//   צילום זיכוי מכבה את הדגל ברגע שצילום נוסף לכרטיס (deliveryCreditAddFiles), לא רק
-//   "התחל קליטת מוצרים" (yotvataStartPaperScan) — ולא כבר בלחיצה על הכפתור הירוק: מצלמה
-//   שבוטלה משאירה כרטיס ריק ואת הדגל, והקליטה בלי תעודה ממשיכה להיסגר "לפי ספירה".
-//   כך "הקלדת סכום ויחידות ידנית" אחרי זיכוי היא קליטה רגילה
-//   עם נייר: עוגנים חובה, והכרטיס נראה גם אחרי רענון. "אין תעודה בכלל" אחרי זיכוי
-//   שצולם כאן שואל קודם, ואז מוריד את הזיכויים (ראה rc-open-nodoc).
-// • צירוף נייר לקליטה שנשמרה (receiptAttachTarget) — בלי זיכויים בכל מסך (כמו קודם;
-//   פתיחה לצירוף היא המשך אפשרי, לא חלק מהגרסה הזאת).
-// הזיכוי שצולם במסך הצילום נקרא מיד (התור ריק), הכרטיס שלו מתעדכן שם דרך
-// deliveryCreditRefreshCards (שמוצא את #rcDeliveryCredits בתוך המסך הנוכחי), ואחרי
-// "התחל" קריאת התעודות ממתינה לו בתור הרגיל (aiScanWithUploadLock) — הזיכוי עצמו
-// שורד את המעבר: yotvataStartPaperScan ו-renderReceiving אינם נוגעים ב-receiptDeliveryCredits.
 function receivingOpened() {
   // v306: בזמן צירוף נייר השורות כבר בפנים, ולכן "יש שורות" אינו מעיד עוד
   // שהתעודה נפתחה — השער נמדד בעוגנים, בדיוק כמו בקליטה חדשה.
@@ -2285,22 +1923,13 @@ function receivingPhotoGateShown() {
 function receiptWithoutPaper() {
   return receiptNoDoc && !receiptNotes.length;
 }
-function deliveryCreditsAllowed(gate = receivingPhotoGateShown()) {
-  return !receiptAttachTarget && (gate || !receiptWithoutPaper());
-}
-function deliveryCreditsHtml({ gate = receivingPhotoGateShown() } = {}) {
-  // v366: זיכוי שכבר צורף מוצג תמיד (חוץ מצירוף נייר) — גם במסך קליטה בלי תעודה (טיוטה
-  // ישנה), כדי ש"הסר זיכוי" והתיקון יהיו בהישג יד. רק כפתור הצילום נעלם כשאין נייר.
-  if (receiptAttachTarget) return '';
-  const canAdd = deliveryCreditsAllowed(gate);
-  if (!canAdd && !receiptDeliveryCredits.length) return '';
-  const cards = receiptDeliveryCredits.map(deliveryCreditCardHtml).join('');
-  return '<section id="rcDeliveryCredits" class="mb-3" dir="rtl">' + cards + (canAdd && receiptDeliveryCredits.length < 4 ?
-    '<button data-role="delivery-credit-add" class="btn-tap ' + (receiptDeliveryCredits.length ? 'text-sm text-emerald-800 py-2 px-3 mt-1 font-bold' : 'w-full border-2 border-emerald-300 rounded-xl bg-emerald-50 text-emerald-900 py-3 mt-2 font-black') + '"><i class="fa-solid fa-camera"></i> ' +
-    (receiptDeliveryCredits.length ? 'צלם תעודת זיכוי נוספת' : 'יש תעודת זיכוי? צלם כאן') + '</button>' : '') + '</section>';
+function deliveryCreditsHtml() {
+  if (receiptAttachTarget || !receiptDeliveryCredits.length) return '';
+  return '<section id="rcDeliveryCredits" class="mb-3" dir="rtl">' +
+    receiptDeliveryCredits.map(deliveryCreditCardHtml).join('') + '</section>';
 }
 function deliveryCreditReady() {
-  return receiptDeliveryCredits.every(c => c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !deliveryCreditDuplicate(c));
+  return receiptDeliveryCredits.every(c => c.paper && c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !deliveryCreditDuplicate(c));
 }
 function deliveryCreditOpenWork(message) {
   hideReceiptSummary(); pendingReceipt = null; showReceivingWork();
@@ -2351,7 +1980,7 @@ function deliveryCreditCoverage(notes, shortages) {
 // Original invoice totals, physical counts and the audit findings stay intact.
 function deliveryCreditLiveStatus(receiving = false, evaluation = aiScanEvaluation) {
   if (!receiptDeliveryCredits.length) return null;
-  const confirmed = receiptDeliveryCredits.filter(c => c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !deliveryCreditDuplicate(c));
+  const confirmed = receiptDeliveryCredits.filter(c => c.paper && c.status === 'confirmed' && c.confirmedSignature === deliveryCreditSignature(c) && !deliveryCreditDuplicate(c));
   const notes = deliveryCreditNotes(confirmed), rows = receiving ? receiptReconcileRows() : (reconcileData || []);
   const ev = receiving && aiScanResponse ? aiEvaluateInvoiceScan(aiScanResponse, rows) : evaluation;
   const paperEntered = !receiving && reconcilePaperEntered;
@@ -2501,7 +2130,7 @@ function readNoteEntry(required, onWaive) {
   // כל סוגי המקף (גם מקף עברי ומקפים ממקלדות אנדרואיד) וסוגריים חשבונאיים — parseNoteVal מוחק את כולם.
   const minus = /[\-‐-―−־﹣－()]/;
   if (minus.test(amountRaw) || minus.test((unitsInp || {}).value || '')) {
-    showToast('סכום עם מינוס הוא תעודת זיכוי — אל תקליד אותו כתעודה. ' + (receiptAttachTarget ? 'את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».' : 'זיכוי מהנהג מצלמים בכפתור הירוק.'), null, null, 5000);
+    showToast('סכום עם מינוס הוא תעודת זיכוי — אל תקליד אותו כתעודה. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».', null, null, 5000);
     const field = minus.test(amountRaw) ? amountInp : unitsInp;
     if (field) field.focus();
     return false;
@@ -2618,7 +2247,6 @@ function receiptStorageNotice(message) {
   if (message && changed) showToast(message, null, null, 7000);
 }
 function persistReceiptDraft(payload) {
-  payload=deliveryCreditLocalDraft(payload);
   try {
     localStorage.setItem(RECEIPT_DRAFT_KEY, JSON.stringify(payload));
     receiptStorageNotice('');
@@ -2677,10 +2305,12 @@ function restoreReceiptDraft(incoming) {
       && o.reconciliation.draftId === o.draftId && Array.isArray(o.reconciliation.rows) ? o.reconciliation : null;
     receiptReconcileSession = null; receiptReconcileSource = null; reconcileData = null; aiReceivedEdits = {};
     receiptDeliveryCredits = (Array.isArray(o && o.deliveryCredits) ? o.deliveryCredits : []).filter(c => c && typeof c.id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(c.id)).slice(0, 4)
-      // v365: זיכוי שאושר (גם לבד — autoConfirmed) חוזר מאושר כמו שנשמר; השחזור לעולם לא מאשר ולא קורא.
-      .map(({ waiting, waitingFor, progress, resume, editBarcode, ...c }) => ({ ...c, pages: [], status: deliveryCreditBusy(c) ? 'interrupted' : c.status,
-        // v364: מפתח האיסוף חוזר רק מהטיוטה שבמכשיר (incoming = ענן: אין מפתח).
-        ...(!incoming && deliveryCreditValidResume(resume) ? { resume: { scanKey: resume.scanKey, at: resume.at } } : {}) }));
+      // A blank camera placeholder is not a credit. Interrupted slips stay visible for
+      // removal and manual entry. Preserve all completed reads and their signatures.
+      .filter(c => c.paper || c.status !== 'capture' || c.pageCount > 0)
+      .map(({ waiting, waitingFor, progress, resume, editBarcode, ...c }) => ({
+        ...c, pages: [], status: c.paper ? c.status : 'interrupted'
+      }));
     if (Array.isArray(o)) { receiptCountingMode = 'scan'; receiptQuantityIntent = null; receiptList = o; receiptOpened = o.length > 0; }
     else if (o && typeof o === 'object') {
       receiptList = Array.isArray(o.items) ? o.items : [];
@@ -2705,7 +2335,10 @@ function restoreReceiptDraft(incoming) {
       receiptPhotoCaptureOpen = receiptEntryMode === 'photo' && !!o.photoCaptureOpen;
       editingNotes = receiptEntryMode === 'manual' && receiptOpened && !!receiptManualInput;
       receiptPaperScanState = o.paperState || '';
-      receiptPaperScanProblems = Array.isArray(o.paperProblems) ? o.paperProblems : [];
+      receiptPaperScanProblems = Array.isArray(o.paperProblems) ? o.paperProblems.map(problem =>
+        typeof problem === 'string' && problem.includes('נראית כמו תעודת זיכוי')
+          ? problem.replace(/(בדוק צילומים\)).*$/, '$1. את הזיכוי רושמים בקליטה השמורה ב«הגיע זיכוי».')
+          : problem) : [];
       receiptScanHistory = Array.isArray(o.scanHistory) ? o.scanHistory : [];
       if (receiptPaperScanState === 'running') {
         receiptPaperScanState = 'interrupted';
@@ -2770,7 +2403,7 @@ function handoffReceiptPayload() { return handoffWithoutImages(receiptDraftPaylo
 function handoffDraft(kind) {
   if (kind === 'receiving') return {sessionId: handoffSession({draftId:receiptDraftId,attach:receiptAttachTarget}), recordId:receiptAttachTarget ? receiptAttachTarget.id : receiptDraftId,
     empty: !receiptDraftId || !(receiptOpened || receiptList.length || receiptNotes.length || receiptManualInput || receiptDeliveryCredits.length || aiScanDocuments.length),
-    scanRunning: !!(aiScanBusy || aiAnalyzeBusy || receiptPaperScanState === 'running' || deliveryCreditReadActive() || receiptDeliveryCredits.some(deliveryCreditCollectable)), expected:receiptAttachTarget && receiptAttachTarget.expectedReceipt};
+    scanRunning: !!(aiScanBusy || aiAnalyzeBusy || receiptPaperScanState === 'running'), expected:receiptAttachTarget && receiptAttachTarget.expectedReceipt};
   if (kind === 'order') return {sessionId:orderDraftId,recordId:orderDraftId,empty:!orderDraftId || !Object.values(orderState).some(x => x && hasEnteredAmount(x.amount))};
   return {sessionId:null,recordId:null,empty:true};
 }
@@ -2864,7 +2497,7 @@ function archivePendingLocalReceipt() {
     if(receiptFinalizing||handoffFinalizing.receiving||handoffDraft('receiving').scanRunning||sid!==handoffSession({draftId:receiptDraftId,attach:receiptAttachTarget})||fp!==handoffFingerprint('receiving'))return false;
     try {
       const key=HANDOFF_PREFIX+'_local_receiving_archive',list=JSON.parse(localStorage.getItem(key)||'[]');
-      const payload=JSON.stringify(deliveryCreditLocalDraft(receiptDraftPayload(true)));
+      const payload=JSON.stringify(receiptDraftPayload(true));
       if(!list.some(x=>x.payload===payload))localStorage.setItem(key,JSON.stringify([...list,{payload,savedAt:Date.now(),sessionId:sid}]));
       localStorage.setItem(RECEIPT_DRAFT_KEY,JSON.stringify(receiptEmptyDraft()));
     }catch(e){showToast('אין מקום לשמור עותק בטלפון — הקליטה נשארה פתוחה.');return false;}
@@ -3008,13 +2641,12 @@ async function openLocalReceiptCopy(key) {
   try {
     const current=receiptDraftPayload(true);
     if(receiptDraftActive(current)) {
-      const key=HANDOFF_PREFIX+'_local_receiving_archive',list=JSON.parse(localStorage.getItem(key)||'[]'),payload=JSON.stringify(deliveryCreditLocalDraft(current));
+      const key=HANDOFF_PREFIX+'_local_receiving_archive',list=JSON.parse(localStorage.getItem(key)||'[]'),payload=JSON.stringify(current);
       if(!list.some(x=>x.payload===payload))localStorage.setItem(key,JSON.stringify([...list,{payload,savedAt:Date.now(),sessionId:handoffSession(current)}]));
     }
     localStorage.setItem(RECEIPT_DRAFT_KEY,JSON.stringify(p));
   }catch(e){showToast('אין מקום בטלפון לשמור את הקליטה הנוכחית. העותק לא הוחלף.');return false;}
   closeReceivingEditors();pendingReceipt=null;hideReceiptSummary();
-  // Read as local, including the resumable credit scan key.
   restoreReceiptDraft();setView('receiving');refreshReceiptDraftNotice();return true;
 }
 function inspectLocalReceiptCopy(key) {return openLocalReceiptCopy(key);}
@@ -11041,8 +10673,6 @@ function renderReceiving() {
   renderDraftHandoffBanner();
   refreshPriceScannerNotice();
   const t = receiptTotals();
-  // v366: "נפתחה" ו"מסך הצילום מוצג" עברו ל-receivingOpened / receivingPhotoGateShown —
-  // אותו כלל משמש גם את חלק הזיכויים (deliveryCreditsAllowed), שמוצג במסך הצילום תמיד.
   const opened = receivingOpened();
   const banner = supplierGapBannerHtml();
   // v279: כלי הניהול עברו לטאב "ניהול" משלהם בשורת המצבים — מסך הקליטה נשאר נקי
@@ -11058,9 +10688,6 @@ function renderReceiving() {
         '<div class="text-center mb-3"><i class="fa-solid fa-file-invoice text-blue-600 text-4xl mb-2"></i><div class="font-black text-slate-800 text-lg">נתוני התעודה</div></div>' +
         noteEditorBodyHtml() +
         '<button data-role="rc-open" class="btn-tap w-full bg-blue-600 text-white rounded-2xl py-4 font-black text-lg flex items-center justify-center gap-2 mt-4"><i class="fa-solid fa-arrow-left"></i> התחל קליטה</button>' +
-        // v366: זיכוי שצולם במסך הצילום מוצג גם כאן, במסך הקלדת נתוני התעודה — לא רק אחרי "התחל קליטה".
-        // deliveryCreditRefreshCards מוצא כאן את #rcDeliveryCredits, ולכן קריאה שמסתיימת מעדכנת את הכרטיס
-        // בלי לבנות את המסך מחדש (הסכום שהוקלד נשאר). בצירוף נייר החלק ריק, כמו בכל מסך.
         deliveryCreditsHtml() +
         receivingNoDocGateHtml() +
       '</div>';
@@ -13439,19 +13066,8 @@ function aiQualityAdvice(quality) {
 // פיקסלים שנזרקים בצד השני. כשיהיה מספר מדוד (tools/scan-token-report.mjs)
 // אפשר יהיה להדק ל-1450 ולחסוך הקטנה שנייה.
 const AI_INVOICE_MAX_SIDE = 1850;
-// v364: פתק זיכוי תרמי ארוך וצר (1:5) קיבל עד כאן 1850px בצלע הארוכה — כלומר
-// כ-370px רוחב, וספרות קטנות מדי לקריאה. התקרה האמיתית של המודל היא תקציב
-// שטח (patches), ולכן עמוד זיכוי מקבל את אותו תקציב פיקסלים שעמוד 4:3 מקבל
-// היום (1850² × 0.75 ≈ 2.57MP), עם תקרה של 4096px לצלע הארוכה. פתק 1:5 נשאר
-// כ-715×3580. עמודי חשבונית לא השתנו בפיקסל. תקרת הבתים של aiCanvasToInvoiceJpeg
-// ו-MAX_PAGE_BYTES של השרת ממשיכות לחול.
-const AI_CREDIT_MAX_PIXELS = Math.round(AI_INVOICE_MAX_SIDE * AI_INVOICE_MAX_SIDE * 0.75);
-const AI_CREDIT_MAX_LONG_SIDE = 4096;
-// קנה המידה של הפלט: בלי maxPixels — התקרה הוותיקה של הצלע הארוכה (חשבונית,
-// זהה לחלוטין לעבר). עם maxPixels (עמוד זיכוי) — תקציב שטח ותקרת צלע 4096.
-function aiInvoiceOutputScale(width, height, maxPixels) {
-  if (!maxPixels) return Math.min(1, AI_INVOICE_MAX_SIDE / Math.max(width, height));
-  return Math.min(1, Math.sqrt(maxPixels / Math.max(1, width * height)), AI_CREDIT_MAX_LONG_SIDE / Math.max(width, height));
+function aiInvoiceOutputScale(width, height) {
+  return Math.min(1, AI_INVOICE_MAX_SIDE / Math.max(width, height));
 }
 // v414: תעודה ארוכה בפריים אחד. הצד הארוך של הנייר נשלח תמיד ב-1850 פיקסל, בלי קשר לאורך התעודה —
 // ולכן תעודה של 12 שורות מקבלת כ-25 פיקסל לגובה ספרה, ותעודה של 30 שורות (54 שורות טקסט עם הכותרת
@@ -14209,8 +13825,8 @@ function aiDetectPaperRegion(img, sourceWidth, sourceHeight, report) {
 // (v137; כל כשל → ממשיכים עם המקור), קידוד JPEG. משמש גם את הצילום השלם וגם כל חלק של תעודה ארוכה.
 // masks (v414): מצולעים בקואורדינטות המקור ({ points: [[x, y], ...] }) שנצבעים לבן אחרי הציור — מה שמעבר לקו
 // החיתוך הנטוי שייך לחלק האחר.
-function aiRenderInvoiceRegion(img, region, masks, maxPixels) {
-  const scale = aiInvoiceOutputScale(region.width, region.height, maxPixels);
+function aiRenderInvoiceRegion(img, region, masks) {
+  const scale = aiInvoiceOutputScale(region.width, region.height);
   const width = Math.max(1, Math.round(region.width * scale)), height = Math.max(1, Math.round(region.height * scale));
   const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
@@ -14311,12 +13927,10 @@ function aiSplitSkipText(info) {
 // ולכן כאן מגיעים גם cropInfo.kept (תרשים במסך האישור) וגם כפתור
 // "השאר תמונה מלאה". forceFullFrame הוא מסלול השחזור: הוא מדלג על
 // הזיהוי כדי שאפשר יהיה לחזור לפריים המלא מאותו קובץ מקור.
-// v364: maxPixels (אופציונלי) = תקציב שטח לעמוד זיכוי; נשמר על העמוד (page.maxPixels)
-// כדי שכל קידוד חוזר מהמקור — חיתוך ידני ושחזור התמונה המלאה — ישמור עליו.
 // v414: מחזירה עמוד אחד — או, לתעודה ארוכה שחולקה, מערך של עמודים (aiRenderSplitPages; כמו תנובה 158–159).
-// noSplit: בלי חלוקה (כשאין מקום בתקרת 8 העמודים). עמוד זיכוי (maxPixels) אינו מתחלק לעולם; forceFullFrame —
+// noSplit: בלי חלוקה (כשאין מקום בתקרת 8 העמודים). forceFullFrame —
 // בלי זיהוי ובלי חלוקה — מסלול השחזור.
-async function aiCompressInvoiceImage(file, forceFullFrame, maxPixels, noSplit) {
+async function aiCompressInvoiceImage(file, forceFullFrame, noSplit) {
   const raw = await aiReadFile(file);
   const img = await aiLoadImage(raw);
   const sourceWidth = img.naturalWidth || img.width, sourceHeight = img.naturalHeight || img.height;
@@ -14340,7 +13954,7 @@ async function aiCompressInvoiceImage(file, forceFullFrame, maxPixels, noSplit) 
   // v414: תעודה ארוכה — חלוקה לחלקים כשהנייר זוהה, הוא גבוה מרוחבו, מרווח השורות בתמונה שנשלחת קטן
   // מדי והמקור מכיל את הפיקסלים. כל כשל בתכנון → צילום אחד, כמו היום. גודל הצילום המקורי נשמר לאודיט.
   if (quality) quality.sourcePx = Math.max(sourceWidth, sourceHeight);
-  if (autoCropped && !noSplit && !maxPixels && region.height > region.width && report.rowPitch && report.proxyScale) {
+  if (autoCropped && !noSplit && region.height > region.width && report.rowPitch && report.proxyScale) {
     try {
       const pitchSource = report.rowPitch / report.proxyScale;
       const plan = aiPlanLongReceiptSplit({ pitchSource, sourceLong: Math.max(region.width, region.height), outputLong: AI_INVOICE_MAX_SIDE });
@@ -14361,7 +13975,7 @@ async function aiCompressInvoiceImage(file, forceFullFrame, maxPixels, noSplit) 
       } else if (plan) cropInfo.splitReason = plan.reason || null;
     } catch (splitError) { cropInfo.splitReason = 'error'; }
   }
-  const rendered = aiRenderInvoiceRegion(img, region, null, maxPixels);
+  const rendered = aiRenderInvoiceRegion(img, region, null);
   const width = rendered.width, height = rendered.height, scale = rendered.scale;
   // הצלע הארוכה של הנייר בתמונה שנשלחת בפועל — המספר שמתרגם ישירות
   // לפיקסלים לאות, ולכן היחיד שאפשר להשוות בין צילומים שונים. כשנחתך,
@@ -14378,7 +13992,6 @@ async function aiCompressInvoiceImage(file, forceFullFrame, maxPixels, noSplit) 
   // המלא, ו-encoded.dataUrl הוא כעת התמונה החתוכה. השחזור עובר דרך
   // sourceBlob עם forceFullFrame, ולכן אין צורך בקידוד שני של הפריים המלא.
   const page = { dataUrl: encoded.dataUrl, baseDataUrl: encoded.dataUrl, rotation: 0, orientationConfirmed: false, cropped: autoCropped, autoCropped: autoCropped, cropInfo: cropInfo, quality: quality, qualityAdvice: aiQualityAdvice(quality), originalImage: autoCropped ? null : { dataUrl: encoded.dataUrl, region: { ...region }, scale: scale, rotationOffset: 0 }, sourceBlob: file, sourceRegion: { x: region.x, y: region.y, width: region.width, height: region.height }, processScale: scale, name: file.name || ('עמוד-' + Date.now() + '.jpg'), bytes: encoded.bytes };
-  if (maxPixels) page.maxPixels = maxPixels;
   return page;
 }
 function aiOrientationLocation(page) {
@@ -14386,21 +13999,16 @@ function aiOrientationLocation(page) {
     const pageIndex = aiScanDocuments[docIndex].pages.indexOf(page);
     if (pageIndex !== -1) return { docIndex, pageIndex, doc: aiScanDocuments[docIndex], page };
   }
-  for (const credit of receiptDeliveryCredits) {
-    const pageIndex = credit.pages.indexOf(page);
-    if (pageIndex !== -1) return { credit: true, doc: credit, pageIndex, page };
-  }
   return null;
 }
 function aiInvalidateOrientationLocation(location) {
-  if (location.credit) { deliveryCreditInvalidate(location.doc); saveReceiptDraft(); }
-  else { yotvataInvalidatePhotoDoc(location.doc); receiptScanChanged(); }
+  yotvataInvalidatePhotoDoc(location.doc); receiptScanChanged();
 }
 function aiSetOrientationBusy(busy) {
   aiOrientationBusy = !!busy;
   const overlay = $('aiOrientationBusy');
   if (overlay) { overlay.classList.toggle('hidden', !busy); overlay.classList.toggle('flex', !!busy); }
-  ['aiOrientationLeft', 'aiOrientationRight', 'aiOrientationConfirm', 'aiOrientationMorePart', 'aiOrientationCancel', 'aiOrientationCrop', 'aiOrientationRestore'].forEach(id => {
+  ['aiOrientationLeft', 'aiOrientationRight', 'aiOrientationConfirm', 'aiOrientationCancel', 'aiOrientationCrop', 'aiOrientationRestore'].forEach(id => {
     const button = $(id); if (button) button.disabled = !!busy;
   });
 }
@@ -14514,8 +14122,7 @@ function aiCropPointerMove(event) {
   const deltaX = (position.x - state.drag.lastX) / fit.s, deltaY = (position.y - state.drag.lastY) / fit.s;
   if (!deltaX && !deltaY) return;
   state.drag.lastX = position.x; state.drag.lastY = position.y;
-  // v364: רק מסגרת שזזה באמת מחליפה את כפתור האישור ל"קרא את הזיכוי" בעמוד שכבר אושר.
-  if (!state.moved) { state.moved = true; aiUpdateOrientationControls(); }
+  state.moved = true;
   const r = state.rect, iw = state.w, ih = state.h;
   const minW = iw * 0.15, minH = ih * 0.15;
   if (state.drag.mode === 'move') {
@@ -14561,7 +14168,7 @@ async function aiReprocessFromSource(page, originalRect) {
   let y = Math.max(0, Math.min(sourceHeight - 64, Math.round(originalRect.y)));
   const w = Math.max(64, Math.min(sourceWidth - x, Math.round(originalRect.w)));
   const h = Math.max(64, Math.min(sourceHeight - y, Math.round(originalRect.h)));
-  const outScale = aiInvoiceOutputScale(w, h, page.maxPixels); // v364: עמוד זיכוי שומר על תקציב השטח שלו
+  const outScale = aiInvoiceOutputScale(w, h);
   const width = Math.max(1, Math.round(w * outScale)), height = Math.max(1, Math.round(h * outScale));
   const canvas = document.createElement('canvas');
   canvas.width = width; canvas.height = height;
@@ -14707,27 +14314,7 @@ function aiUpdateOrientationControls() {
     restore.textContent = session.page.autoCropped && !cropMode ? 'השאר תמונה מלאה' : 'חזור לתמונה המקורית';
   }
   if (crop) crop.classList.toggle('col-span-2', !canRestore);
-  // v364: בעמוד האחרון שמחכה לבדיקה בזיכוי מהנהג — האישור גם קורא את הזיכוי,
-  // ולידו "הפתק ארוך? צלם עוד חלק" (עד 4 חלקים). עמודי חשבונית וצפייה בלבד — כמו קודם.
-  const location = aiOrientationLocation(session.page), credit = location && location.credit ? location.doc : null;
-  // v364: עמוד שכבר אושר (נפתח מהתמונה בכרטיס) אינו קורא שוב — אלא אם מסגרת החיתוך
-  // הוזזה עכשיו. אישור בלי גרירה רק סוגר (ראה aiConfirmOrientationReview), ולכן עד
-  // שהמסגרת זזה הכפתור לא מבטיח קריאה (aiCropPointerMove מרענן בתזוזה הראשונה).
-  const cropMoved = cropMode && !!(aiCropState && aiCropState.moved);
-  const readsCredit = !!credit && !reviewOnly && (cropMoved || !session.page.orientationConfirmed)
-    && credit.pages.every(p => p === session.page || p.orientationConfirmed);
-  const morePart = $('aiOrientationMorePart');
-  // v364: אחרי ש"צלם עוד חלק" שמר חיתוך, הלחיצה הבאה פותחת את המצלמה. אומרים את זה
-  // בתוך החלון עצמו — הודעה קופצת (toast) מוסתרת מתחת לחלון. ההנחיה קשורה לתמונה
-  // הנוכחית: סיבוב, שחזור או חיתוך חדש משנים את התמונה ומבטלים אותה.
-  const partReady = readsCredit && !cropMode && !!session.morePartReady && session.morePartReady === session.page.dataUrl;
-  if (hint && partReady) hint.textContent = 'החיתוך נשמר. עכשיו לחץ על "פתח מצלמה לחלק הבא" וצלם את המשך הפתק.';
-  if (morePart) {
-    morePart.classList[readsCredit && credit.pages.length < 4 ? 'remove' : 'add']('hidden');
-    morePart.innerHTML = '<i class="fa-solid fa-camera ml-1"></i> ' + (partReady ? 'פתח מצלמה לחלק הבא' : 'הפתק ארוך? צלם עוד חלק');
-  }
   if (confirm) confirm.innerHTML = '<i class="fa-solid ' + (reviewOnly ? 'fa-xmark' : 'fa-check') + ' ml-1"></i> ' + (reviewOnly ? 'סגור וחזור לתוצאות'
-    : readsCredit ? (cropMode ? 'אשר חיתוך וקרא את הזיכוי' : 'אשר וקרא את הזיכוי')
     : cropMode ? 'אשר חיתוך והמשך' : session.page.cropped ? 'אשר תמונה חתוכה' : 'אשר תמונה מלאה');
 }
 function aiToggleCropMode() {
@@ -14750,13 +14337,13 @@ async function aiRestoreOriginalImage() {
     // New captures reuse the saved full image. Older in-memory pages can recover from the source file.
     // forceFullFrame=true, אחרת הזיהוי היה חותך שוב ו"חזרה לתמונה המלאה"
     // הייתה מחזירה את אותה תמונה חתוכה.
-    const compressed = page.originalImage ? null : await aiCompressInvoiceImage(page.sourceBlob, true, page.maxPixels);
+    const compressed = page.originalImage ? null : await aiCompressInvoiceImage(page.sourceBlob, true);
     const original = page.originalImage || (Array.isArray(compressed) ? compressed[0] : compressed).originalImage;
     const turns = aiNormalizeQuarterTurns((Number(page.rotation) || 0) / 90 + (original.rotationOffset || 0));
     const rendered = await aiRenderInvoiceRotation(original.dataUrl, turns);
     if (aiOrientationSession !== session || !aiOrientationLocation(page)) return;
     // v414: הפריים המלא מחליף את כל חלקי התעודה הארוכה — האחרים יורדים.
-    if (page.split && !location.credit) {
+    if (page.split) {
       const siblings = aiSplitSiblings(location.doc, page);
       location.doc.pages = location.doc.pages.filter(item => !siblings.includes(item));
       page.split = null;
@@ -14781,7 +14368,7 @@ function aiPaintOrientationReview() {
   if (img) img.src = location.page.dataUrl;
   const sourceRef = aiOrientationSession.sourceRow;
   const source = sourceRef && aiSourceRow(sourceRef.documentIndex, sourceRef.rowIndex);
-  if (label) label.textContent = source ? source.title + ' · ' + source.position : (location.credit ? 'תעודת זיכוי מהנהג' : 'תעודה ' + (location.docIndex + 1)) + ' · ' + (location.credit ? 'עמוד ' + (location.pageIndex + 1) : aiPageLabel(location.page, location.pageIndex, location.docIndex)) + ((Number(location.page.rotation) || 0) ? ' · סיבוב ' + (Number(location.page.rotation) || 0) + '°' : '') + ' · ' + aiCropInfoText(location.page);
+  if (label) label.textContent = source ? source.title + ' · ' + source.position : 'תעודה ' + (location.docIndex + 1) + ' · ' + aiPageLabel(location.page, location.pageIndex, location.docIndex) + ((Number(location.page.rotation) || 0) ? ' · סיבוב ' + (Number(location.page.rotation) || 0) + '°' : '') + ' · ' + aiCropInfoText(location.page);
   aiUpdateOrientationControls();
   return true;
 }
@@ -14800,16 +14387,10 @@ function aiOpenOrientationReview(docIndex, pageIndex, requireReconfirm) {
   return true;
 }
 function aiOpenNextUnconfirmedOrientation() {
-  if (aiOrientationSession || aiOrientationBusy) return false;
-  // v364: בזמן קריאת החשבונית עמודיה נעולים כמו קודם, אבל עמוד של זיכוי מהנהג
-  // עדיין נפתח — אחרת זיכוי שצולם באמצע הקריאה נשאר בלי דרך לאשר אותו.
-  if (!aiScanBusy) for (let docIndex = 0; docIndex < aiScanDocuments.length; docIndex++) {
+  if (aiOrientationSession || aiOrientationBusy || aiScanBusy) return false;
+  for (let docIndex = 0; docIndex < aiScanDocuments.length; docIndex++) {
     const pageIndex = aiScanDocuments[docIndex].pages.findIndex(page => !page.orientationConfirmed);
     if (pageIndex !== -1) return aiOpenOrientationReview(docIndex, pageIndex, false);
-  }
-  for (const credit of receiptDeliveryCredits) {
-    const index = credit.pages.findIndex(p => !p.orientationConfirmed);
-    if (index !== -1) return deliveryCreditOpenPage(credit.id, index);
   }
   return false;
 }
@@ -14836,7 +14417,7 @@ async function aiRotateOrientationReview(deltaTurns) {
     // מעדכנים רק לאחר שסיבוב מלא הצליח, כדי שכשל לא ישאיר חצי שינוי.
     if (!aiOrientationSession || aiOrientationSession.page !== page || !aiOrientationLocation(page)) return;
     // v414: חלקי תעודה ארוכה מסתובבים יחד, ואחרי 180° סדרם מתהפך (aiOrderSplitGroup).
-    const siblings = (location.credit ? [] : aiSplitSiblings(location.doc, page)).map(sibling => ({ sibling, base: sibling.baseDataUrl || sibling.dataUrl }));
+    const siblings = aiSplitSiblings(location.doc, page).map(sibling => ({ sibling, base: sibling.baseDataUrl || sibling.dataUrl }));
     const siblingRenders = [];
     for (const item of siblings) siblingRenders.push(await aiRenderInvoiceRotation(item.base, targetTurns));
     if (!aiOrientationSession || aiOrientationSession.page !== page || !aiOrientationLocation(page)) return;
@@ -14855,64 +14436,30 @@ async function aiRotateOrientationReview(deltaTurns) {
     if (label) label.textContent = error && error.message === 'image_too_large' ? 'לא ניתן לסובב בלי לחרוג ממגבלת הגודל' : 'הסיבוב נכשל — התמונה המקורית לא השתנתה';
   } finally { aiSetOrientationBusy(false); }
 }
-// v364: options.creditAddPart — "הפתק ארוך? צלם עוד חלק": מאשר עמוד זיכוי בלי
-// לקרוא ופותח את המצלמה לחלק הבא. מהמאזין של "אשר" מגיע כאן אירוע הלחיצה,
-// שאין בו את השדה — ולכן אישור רגיל.
-async function aiConfirmOrientationReview(options) {
+async function aiConfirmOrientationReview() {
   if(!canEditDraft('receiving'))return;
-  const addPart = !!(options && options.creditAddPart === true);
   const location = aiOrientationSession && aiOrientationLocation(aiOrientationSession.page);
   if (!location || aiOrientationBusy) return;
   if (aiOrientationSession.reviewOnly) { aiCloseOrientationReview(); return; }
-  // v364: עמוד זיכוי שכבר אושר ולא שונה עכשיו (נפתח מהתמונה הממוזערת בכרטיס,
-  // למשל אחרי קריאה שנכשלה) — צפייה בלבד: סוגרים בלי לאפס את הכרטיס ובלי קריאה
-  // נוספת בתשלום. סיבוב ושחזור מבטלים את האישור, וחיתוך נבדק למטה. קריאה חוזרת
-  // של אותו צילום נשארת רק בכפתורים המפורשים בכרטיס ("נסה שוב").
-  const creditViewOnly = !!location.credit && !addPart && location.page.orientationConfirmed === true;
-  let cropApplied = false;
   // v157: אם מסגרת החיתוך הוזזה — קודם מחילים אותה מהמקור, ורק אז מאשרים.
   if (aiOrientationSession.cropMode && aiCropState && aiCropState.moved) {
     aiSetOrientationBusy(true);
     try {
-      cropApplied = await aiApplyCropIfMoved(location.page);
+      await aiApplyCropIfMoved(location.page);
     } catch (cropError) {
       if (aiCropState) aiCropState.moved = false;
       aiSetOrientationBusy(false);
-      // v364: המסגרת נחשבת שוב כלא-מוזזת — הכפתור חוזר לנוסח שאינו מבטיח קריאה.
       aiUpdateOrientationControls();
       showToast(cropError && cropError.message === 'image_too_large' ? 'החיתוך חורג ממגבלת הגודל — התמונה נשארה; אפשר לאשר או לגרור מסגרת קטנה יותר' : 'החיתוך נכשל — התמונה נשארה כפי שהיא; אפשר לאשר או לגרור שוב', null, null, 3500);
       return;
     }
     aiSetOrientationBusy(false);
-    // v364: iOS פותח את המצלמה רק ברצף הלחיצה, והחיתוך (פענוח הצילום המקורי)
-    // לוקח זמן — אחריו המצלמה כבר לא נפתחת. לכן "צלם עוד חלק" עם מסגרת שהוזזה רק
-    // שומר את החיתוך ומשאיר את החלון (העמוד השתנה, ולכן ממתין לאישור); הלחיצה
-    // הבאה פותחת את המצלמה מיד.
-    if (addPart && location.credit) {
-      if (aiOrientationSession && aiOrientationSession.page === location.page) {
-        location.page.orientationConfirmed = false; aiInvalidateOrientationLocation(location);
-        // v364: ההנחיה ללחיצה הבאה מוצגת בתוך החלון (aiUpdateOrientationControls) —
-        // הודעה קופצת (toast) נמצאת מתחת לחלון המלא ואף אחד לא היה רואה אותה.
-        aiOrientationSession.cropMode = false; aiOrientationSession.morePartReady = location.page.dataUrl; aiPaintOrientationReview();
-      }
-      return;
-    }
   }
-  if (creditViewOnly && !cropApplied) { aiCloseOrientationReview(); setTimeout(aiOpenNextUnconfirmedOrientation, 0); return; }
-  if (location.credit) deliveryCreditInvalidate(location.doc); else yotvataInvalidatePhotoDoc(location.doc);
+  yotvataInvalidatePhotoDoc(location.doc);
   location.page.orientationConfirmed = true;
   // v414: אישור של חלק אחד של תעודה ארוכה מאשר את כל חלקיה — אותו צילום, אותו כיוון.
-  if (!location.credit) aiSplitSiblings(location.doc, location.page).forEach(sibling => { sibling.orientationConfirmed = true; });
+  aiSplitSiblings(location.doc, location.page).forEach(sibling => { sibling.orientationConfirmed = true; });
   aiCloseOrientationReview();
-  if (location.credit) {
-    saveReceiptDraft(); renderReceiving();
-    // v364: חלק נוסף של פתק ארוך — המצלמה נפתחת עכשיו, עדיין בתוך הלחיצה.
-    if (addPart && location.doc.pages.length < 4) { deliveryCreditClickInput('creditCam_' + location.doc.id); return; }
-    // v364: זה הטריגר האוטומטי היחיד: כשכל עמודי הזיכוי אושרו — קוראים אותו, פעם אחת.
-    deliveryCreditAutoRead(location.doc);
-    setTimeout(aiOpenNextUnconfirmedOrientation, 0);
-    return;
-  }
   receiptScanChanged();
   refreshScanHost();
   setTimeout(aiOpenNextUnconfirmedOrientation, 0);
@@ -14922,12 +14469,11 @@ function aiCancelOrientationReview() {
   const location = aiOrientationSession && aiOrientationLocation(aiOrientationSession.page);
   if (!location || aiOrientationBusy) return;
   if (aiOrientationSession.reviewOnly) { aiCloseOrientationReview(); return; }
-  if (location.credit) deliveryCreditInvalidate(location.doc); else yotvataInvalidatePhotoDoc(location.doc);
+  yotvataInvalidatePhotoDoc(location.doc);
   // v414: מחיקת חלק של תעודה ארוכה מוחקת את כל חלקיה — חצי תעודה אינה תעודה.
-  const removed = location.credit ? [location.page] : aiSplitGroupPages(location.doc, location.page);
+  const removed = aiSplitGroupPages(location.doc, location.page);
   location.doc.pages = location.doc.pages.filter(item => !removed.includes(item));
   aiCloseOrientationReview();
-  if (location.credit) { location.doc.pageCount = location.doc.pages.length; saveReceiptDraft(); renderReceiving(); setTimeout(aiOpenNextUnconfirmedOrientation, 0); return; }
   receiptScanChanged();
   refreshScanHost();
   setTimeout(aiOpenNextUnconfirmedOrientation, 0);
@@ -14949,7 +14495,7 @@ async function aiAddInvoiceFiles(docIndex, files) {
     for (const file of Array.from(files).slice(0, slots)) {
       // v414: תעודה ארוכה חוזרת כמערך של חלקים; כשאין להם מקום בתקרת 8 העמודים — צילום אחד, בלי חלוקה.
       let made = [].concat(await aiCompressInvoiceImage(file));
-      if (made.length > 1 && pages.length + made.length > slots) made = [].concat(await aiCompressInvoiceImage(file, false, undefined, true));
+      if (made.length > 1 && pages.length + made.length > slots) made = [].concat(await aiCompressInvoiceImage(file, false, true));
       pages.push(...made);
     }
     if (generation !== aiScanRunId || aiScanDocuments[docIndex] !== doc) return;
@@ -18853,12 +18399,10 @@ function aiScanNewKey() {
   while (key.length < 32) key += Math.random().toString(16).slice(2);
   return key.slice(0, 32);
 }
-// v364: טביעת אצבע של הבקשה: סוג המסמך, העוגנים שנשלחו, ואורך וקצה של כל
-// עמוד. מפתח שנשמר אחרי נתק שייך בדיוק לאותה בקשה: קריאת זיכוי לעולם לא
-// תאסוף קריאת חשבונית, ועוגן שתוקן אחרי הנתק מבקש קריאה חדשה.
-function aiScanPagesFingerprint(pages, expected, documentKind) {
+// Keep the invoice fingerprint stable so a retry can collect an existing result.
+function aiScanPagesFingerprint(pages, expected) {
   const anchor = expected ? [expected.amount, expected.units].join(',') : '';
-  return (documentKind || 'invoice') + '|' + anchor + '#' + (pages || []).map(p => {
+  return 'invoice|' + anchor + '#' + (pages || []).map(p => {
     const url = String((p && p.dataUrl) || '');
     return url.length + ':' + url.slice(-48);
   }).join('|');
@@ -18879,7 +18423,7 @@ function aiScanWaitVisible() {
   });
 }
 // v364: חימום לפני העלאה בתשלום. GET /health פותח חיבור טרי (iOS מנסה שוב
-// בעצמו GET על חיבור ישן שמת, אבל לא POST — ומכאן "Load failed" מיידי בזיכוי),
+// בעצמו GET על חיבור ישן שמת, אבל לא POST),
 // ומחזיר את יכולות השרת, ביניהן scanResume (בלעדיו אין ניסיון חוזר אוטומטי).
 // ה-GET חינמי ובטוח לחזרה: נפילת רשת, תשובה קטועה או 5xx מנוסים עד 3 פעמים.
 // רק תשובה תקינה נשמרת ב-aiScanServiceStatus (v364: חימום שנכשל משאיר את הקודמת);
@@ -18911,7 +18455,7 @@ async function aiScanPrepareConnection() {
     }
     // v364: רק תשובה תקינה של השרת מחליפה את aiScanServiceStatus. חימום שנכשל (אין
     // קליטה, 5xx/4xx של השער) לא אומר כלום על גרסת השרת — ואם היה מוחק את scanResume,
-    // תעודה שממתינה בתור אחרי זיכוי שהחימום שלו נכשל הייתה מאבדת את האיסוף האוטומטי,
+    // תעודה שממתינה בתור הייתה מאבדת את האיסוף האוטומטי,
     // בדיוק כשהקליטה חלשה. הקורא מקבל את הכישלון בערך המוחזר (או בשגיאה למטה).
     if (response.ok && valid) { aiScanServiceStatus = status; return status; }
     return { ok: false, httpStatus: Number(response.status) || null };
@@ -18922,19 +18466,16 @@ async function aiScanPrepareConnection() {
   failure.detail = ((lastError && lastError.message) || 'Failed to fetch') + ' · GET /health ×' + AI_SCAN_HEALTH_ATTEMPTS;
   throw failure;
 }
-// v364: תור של קריאה-אחת-בתשלום (כלל v179, שנשבר כשהזיכוי רץ במקביל לקריאת
-// החשבונית ברקע). כל קריאה — תעודה או זיכוי — מחכה שהקודמת תסתיים, בהצלחה
+// כל העלאה בתשלום מחכה שהקודמת תסתיים, בהצלחה
 // או בכישלון. onWaiting נקרא רק כשבאמת צריך לחכות. השחרור ב-finally, והתור
 // הבא מחכה גם לכל מי שלפניו, כך שאין חפיפה ואין נעילה תקועה; לולאת החשבונית
 // ממילא סדרתית, ולכן אף קריאה אינה מחכה לעצמה.
-// v364: קריאה שבוטלה (תעודה שבוטלה, זיכוי שהוסר) — התוצאה שלה ממילא נזרקת.
+// עוצרים קריאה שבוטלה כדי לשחרר את התור.
 // עוצרים את השליחה שלה, ואף אחד לא מחכה לה: אחרת הקריאה הבאה חיכתה עד שהשרת
 // יענה לקריאה המבוטלת (עד 7 דקות), והודעת ההמתנה הצביעה על מסמך שלא קיים.
 function aiScanDropCancelled() {
   aiScanUploadQueue.forEach(e => { if (e.isCancelled && e.isCancelled() && e.abort) e.abort(); });
 }
-// entry = { kind: 'invoice'|'credit', isCancelled(), abort() }. onWaiting(kind) מקבל
-// את סוג מי שממתינים לו: 'invoice' / 'credit' כשכולם מאותו סוג, אחרת null.
 async function aiScanWithUploadLock(task, onWaiting, entry = {}) {
   aiScanDropCancelled();
   const previous = aiScanUploadChain;
@@ -18945,8 +18486,7 @@ async function aiScanWithUploadLock(task, onWaiting, entry = {}) {
   aiScanUploadQueue.push(entry);
   try {
     if (ahead.length) {
-      const kinds = [...new Set(ahead.map(e => e.kind))];
-      if (typeof onWaiting === 'function') { try { onWaiting(kinds.length === 1 ? kinds[0] : null); } catch (error) { /* תצוגה בלבד */ } }
+      if (typeof onWaiting === 'function') { try { onWaiting(); } catch (error) { /* תצוגה בלבד */ } }
       await previous;
     }
     return await task();
@@ -19013,21 +18553,10 @@ function aiScanInvoiceProgress(text) {
   aiScanProgressText = (aiScanProgressText || '').split(' · ')[0] + (text ? ' · ' + text : '');
   refreshScanHost();
 }
-// v364: options — documentKind ('credit' או כלום), onProgress(text) — כל הודעת
-// התקדמות/חיבור-מחדש עוברת רק דרכו; onWaiting(kind) — רק כשהקריאה ממתינה בתור,
-// ו-kind אומר למי: 'invoice' / 'credit' / null (כמה סוגים);
-// onStart() — כשההעלאה בתשלום מתחילה בפועל; isCancelled() — נבדק אחרי ההמתנה
-// ולפני כל ניסיון חוזר; warmUp — GET /health בתוך התור רגע לפני ההעלאה;
-// getToken(force) — טוקן עדכני לכל שליחה (בלעדיו — token שהתקבל).
-// v364: onUpload({ scanKey, resumable }) — רגע לפני השליחה הראשונה, כשהמפתח כבר נקבע
-// (resumable = השרת הצהיר scanResume). resumeKey — איסוף בלבד של קריאה קודמת במפתח
-// הזה, בלי צילומים (זיכוי אחרי רענון): אין שום גוף מלא. v364: resume_unknown שם אינו
-// סוף הקריאה — מנסים את האיסופים האוטומטיים שנשארו, ואחר כך שגיאה שהמפתח בה נשמר.
-// שגיאה שנזרקה אחרי שהמפתח נקבע נושאת resumable: true = אפשר עוד לאסוף את הקריאה
-// במפתח הזה בלי לשלם, false = המפתח נשכח.
+// Invoice uploads only. Network retries first try to collect the paid read by key.
 async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
   const opts = options || {};
-  const documentKind = opts.documentKind === 'credit' ? 'credit' : null;
+  if (opts.documentKind != null && opts.documentKind !== 'invoice') throw new Error('ניתן לסרוק תעודות משלוח בלבד.');
   const progress = text => { if (typeof opts.onProgress === 'function') opts.onProgress(text); };
   const cancelled = () => typeof opts.isCancelled === 'function' && !!opts.isCancelled();
   // v364: הטוקן נלקח רגע לפני כל שליחה — אחרי ההמתנה בתור ואחרי חזרה מנעילת
@@ -19043,35 +18572,23 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
   const authRefused = p => !!p && (p.error === 'invalid_auth' || p.error === 'auth_required');
   // v364: מי שבתור של הקריאה-בתשלום (ראה aiScanWithUploadLock). abort() עוצר
   // שליחה שבאוויר כשהקריאה בוטלה — התוצאה שלה ממילא הייתה נזרקת.
-  const entry = { kind: documentKind || 'invoice', isCancelled: cancelled, aborted: false, controller: null,
+  const entry = { isCancelled: cancelled, aborted: false, controller: null,
     abort() { entry.aborted = true; if (entry.controller) entry.controller.abort(); } };
   return aiScanWithUploadLock(async () => {
     if (cancelled()) throw aiScanCancelledError();
     if (typeof opts.onStart === 'function') opts.onStart();
-    if (opts.warmUp) {
-      const status = await aiScanPrepareConnection();
-      if (!status.ok || !status.keyConfigured) {
-        const unavailable = new Error('שירות הקריאה לא זמין כרגע. נסה שוב בעוד רגע.');
-        unavailable.code = 'service_unavailable';
-        unavailable.detail = status.httpStatus ? 'HTTP ' + status.httpStatus : String(status.keyStatus || 'health not ok');
-        throw unavailable;
-      }
-      if (cancelled()) throw aiScanCancelledError();
-    }
     const expectedSubtotalExVat = expected && Number(expected.amount) > 0 ? r2(Number(expected.amount)) : null;
     const expectedUnits = expected && Number.isFinite(Number(expected.units)) && Number(expected.units) > 0 ? Math.round(Number(expected.units)) : null;
-    const resumeOnly = typeof opts.resumeKey === 'string' && opts.resumeKey ? opts.resumeKey : null;
-    const fingerprint = resumeOnly ? null : aiScanPagesFingerprint(pages, { amount: expectedSubtotalExVat, units: expectedUnits }, documentKind);
+    const fingerprint = aiScanPagesFingerprint(pages, { amount: expectedSubtotalExVat, units: expectedUnits });
     const remembered = fingerprint ? aiScanCutKeys.get(fingerprint) : null;
     const fresh = remembered && Date.now() - remembered.at < AI_SCAN_RESUME_TTL_MS ? remembered : null;
     if (remembered && !fresh) aiScanCutKeys.delete(fingerprint);
-    const scanKey = resumeOnly || (fresh ? fresh.key : aiScanNewKey());
-    const fullBody = resumeOnly ? null : {
+    const scanKey = fresh ? fresh.key : aiScanNewKey();
+    const fullBody = {
       reviewProtocolVersion: 1,
       scanKey,
-      // v394: כל קריאת תעודה מבקשת גם את סוג המסמך והכותרת המודפסת (שירות 151; שירות ישן מתעלם
-      // מהמפתח). זיכוי (documentKind) וגוף איסוף (resume) — בלי המפתח, כמו קודם.
-      ...(documentKind ? { documentKind } : { detectDocumentType: true }),
+      // Detect a credit accidentally included among the delivery notes.
+      detectDocumentType: true,
       documents: [{
         noteIndex: 0,
         pages: pages.map(p => p.dataUrl),
@@ -19090,8 +18607,7 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
     const retries = aiScanServiceStatus && aiScanServiceStatus.scanResume === true ? AI_SCAN_NETWORK_RETRIES : 0;
     // v364: accepted = גוף מלא במפתח הזה כבר קיבל 2xx (השרת קיבל את הצילומים ומשלם),
     // גם אם הגוף של התשובה נקטע. נשמר עם המפתח, כדי ש"נסה שוב" ידני יידע זאת.
-    // keyKept = המפתח עוד שמור לאיסוף (ב-aiScanCutKeys, או אצל מי שביקש resumeKey).
-    let accepted = !!(fresh && fresh.accepted), keyKept = !!fresh || !!resumeOnly;
+    let accepted = !!(fresh && fresh.accepted), keyKept = !!fresh;
     // v364: lost = כל האיסופים האוטומטיים של מפתח שהתקבל (2xx) נענו resume_unknown — ראה למטה.
     const remember = (lost = false) => {
       if (fingerprint) aiScanCutKeys.set(fingerprint, { key: scanKey, at: Date.now(), ...(accepted ? { accepted: true } : {}), ...(lost ? { lost: true } : {}) });
@@ -19102,7 +18618,6 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
       try { return await aiScanSendOnce(await tokenNow(force), full ? fullBody : resumeBody, entry); }
       catch (error) { if (full && error && error.accepted) accepted = true; throw error; }
     };
-    if (typeof opts.onUpload === 'function') { try { opts.onUpload({ scanKey, resumable: retries > 0 }); } catch (error) { /* שמירה בלבד */ } }
     let response = null, payload = null, answeredResume = false;
     // v364: המתנה לפני הניסיון האוטומטי הבא (נתק, או איסוף שלא מצא את הקריאה):
     // אותו מרווח, המתנה לחזרה לאפליקציה ובדיקת ביטול לפני ואחרי.
@@ -19114,7 +18629,7 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
       if (cancelled()) throw aiScanCancelledError();
     };
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const resuming = attempt > 0 || !!fresh || !!resumeOnly;
+      const resuming = attempt > 0 || !!fresh;
       try {
         let sent = await send(!resuming);
         // v364: 401 על איסוף אינו תשובה על הקריאה — טוקן מחודש ואותו איסוף פעם אחת נוספת.
@@ -19130,22 +18645,13 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
           // • עם צילומים — המפתח נשמר כ-lost. "נסה שוב" של העובד אוסף פעם אחת, ואם שוב לא
           //   נמצא — שולח את הצילומים באותו מפתח (לא חדש): במופע שמחזיק את הקריאה השרת מחזיר
           //   את התוצאה השמורה או מצטרף לקריאה שרצה, בחינם; במופע אחר — קריאה אחת שהעובד בחר.
-          // • איסוף בלבד (resumeKey, זיכוי אחרי רענון) — המפתח הוא הקשר היחיד לקריאה ששולמה
-          //   (אין צילומים): הוא נשמר, ו"אסוף את הקריאה" נשאר עד שהמפתח פג.
           // v147 (invalid_document_count) אינו שומר דבר: המפתח נשכח, ו"נסה שוב" הוא קריאה חדשה
           // אחת במפתח חדש, שהעובד בחר בה.
           const unknown = payload.error === 'resume_unknown';
           const chosenResend = unknown && attempt === 0 && !!fresh && !!fresh.lost;
-          if (unknown && (resumeOnly || accepted) && !chosenResend) {
+          if (unknown && accepted && !chosenResend) {
             if (attempt < retries) { await pause(attempt, 'מחפש את הקריאה שכבר רצה'); continue; }
             const tries = ' · ' + (attempt + 1) + (attempt ? ' attempts' : ' attempt');
-            if (resumeOnly) {
-              const pending = new Error('הקריאה עוד לא נמצאה בשרת. לחץ שוב "אסוף את הקריאה" בעוד רגע, או צלם את הזיכוי מחדש.');
-              pending.code = 'resume_not_found';
-              pending.detail = 'resume_unknown · HTTP ' + response.status + tries;
-              pending.resumable = true;
-              throw pending;
-            }
             remember(true);
             const notFound = new Error('הקריאה הקודמת לא נמצאה בשרת. נסה שוב — הצילום יישלח שוב.');
             notFound.code = 'resume_lost';
@@ -19153,7 +18659,7 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
             notFound.resumable = true;
             throw notFound;
           }
-          if ((resumeOnly || accepted) && !chosenResend) {
+          if (accepted && !chosenResend) {
             forget();
             const lost = new Error('הקריאה הקודמת אבדה בשרת. נסה שוב — הצילום ייקרא מחדש.');
             lost.code = 'resume_lost';
@@ -19220,7 +18726,6 @@ async function aiRequestSingleDocScan(token, pages, expected, options = {}) {
       );
       error.scanAudit = payload.scanAudit || null;
       error.code = code || null;
-      // v364: הודעת OpenAI כלשונה (אנגלית) — לשורה הטכנית הקטנה בכרטיס הזיכוי.
       if (code === 'openai_error' && payload.message) error.detail = String(payload.message);
       error.fatal = fatal;
       error.anchorExplained = anchorExplained;
@@ -19271,15 +18776,12 @@ async function aiScanSingleDocPipeline(token, docIndex, inputDoc = aiScanDocumen
     if (runId !== aiScanRunId) throw new Error('scan_cancelled');
     let payload;
     let startedAt = Date.now(), waited = false;
-    // v364: הודעות תור/חיבור-מחדש של התעודה עוברות רק דרך onProgress, ורק
-    // כל עוד הסריקה הזו לא בוטלה. תעודה שממתינה לקריאת זיכוי אומרת זאת;
-    // אחרת (קריאה קודמת שעוד רצה) — בלי לנחש מה היא.
     const progress = text => { if (runId === aiScanRunId) aiScanInvoiceProgress(text); };
     try {
       payload = await aiRequestSingleDocScan(token, pages, inputDoc, {
         isCancelled: () => runId !== aiScanRunId,
         getToken: force => auth.currentUser.getIdToken(force),
-        onWaiting: kind => { waited = true; progress(kind === 'credit' ? 'ממתין לסיום קריאת הזיכוי…' : 'ממתין לסיום קריאה קודמת…'); },
+        onWaiting: () => { waited = true; progress('ממתין לסיום קריאה קודמת…'); },
         onStart: () => { startedAt = Date.now(); if (waited) progress(''); },
         onProgress: progress
       });
@@ -22314,11 +21816,9 @@ function reopenReceiptForDoc(id) {
     showToast('יש קליטה פתוחה על המסך — סיים או בטל אותה לפני צירוף תעודה', null, null, 4200);
     return;
   }
-  // v366: גם קליטה שעוד במסך הצילום היא קליטה: זיכוי שצולם (ואולי כבר נקרא בתשלום, או שקריאתו
-  // רצה עכשיו) ותעודות שצולמו נמחקים ב-yotvataResetPhotoReceipt בלי מילה — והקריאה שבדרך נעצרת.
-  // כרטיס זיכוי ריק (המצלמה בוטלה, אין צילום) לא נספר. אותו כלל כמו השאלה ב"אין תעודה בכלל".
-  if (receiptDeliveryCredits.some(c => c.pages.length || c.status !== 'capture') || aiTotalPages() > 0) {
-    showToast('צילמת תעודה או זיכוי לקליטה חדשה — סיים אותה, או הסר את הצילומים, לפני צירוף תעודה', null, null, 4200);
+  // Protect unfinished receipts, including credits already in a restored draft.
+  if (receiptDeliveryCredits.length || aiTotalPages() > 0) {
+    showToast('יש קליטה חדשה עם תעודה או זיכוי — סיים אותה לפני צירוף תעודה', null, null, 4200);
     return;
   }
   const lines = (rc.items || [])
@@ -28217,7 +27717,6 @@ $('scanClose').addEventListener('click', closeScanner);
 $('aiOrientationLeft').addEventListener('click', () => aiRotateOrientationReview(-1));
 $('aiOrientationRight').addEventListener('click', () => aiRotateOrientationReview(1));
 $('aiOrientationConfirm').addEventListener('click', aiConfirmOrientationReview);
-$('aiOrientationMorePart').addEventListener('click', () => aiConfirmOrientationReview({ creditAddPart: true }));
 $('aiOrientationCrop').addEventListener('click', aiToggleCropMode);
 $('aiOrientationRestore').addEventListener('click', aiRestoreOriginalImage);
 $('aiOrientationCancel').addEventListener('click', aiCancelOrientationReview);
@@ -28386,7 +27885,6 @@ app.addEventListener('change', (e) => {
   try {
   // v397: "קיבלתי בפועל" במסך החוסרים — בסיום ההקלדה (יציאה מהשדה / Enter) הכמות נכתבת והממצאים מחושבים מחדש
   if (e.target.dataset.role === 'ai-recv-input') { aiSetFindingReceived(e.target.dataset.id, e.target.value); return; }
-  if (e.target.dataset.role === 'delivery-credit-file') { const input = e.target; deliveryCreditAddFiles(input.dataset.id, Array.from(input.files || []), input.dataset.replace === '1'); input.value = ''; return; }
   if (['delivery-credit-number', 'delivery-credit-barcode'].includes(e.target.dataset.role)) {
     const input = e.target, c = deliveryCreditFind(input.dataset.id);
     if (!c || !c.paper || receiptFinalizing) return;
@@ -28515,7 +28013,7 @@ app.addEventListener('click', (e) => {
   const unitBtn = e.target.closest('[data-role="unit"]');
   if (unitBtn) { toggleUnit(unitBtn.dataset.id, unitBtn); buzz(8); return; }
   const t = e.target.closest('[data-role]'); if (!t) return;
-  if (t.dataset.role.startsWith('delivery-credit-')) return deliveryCreditAction(t.dataset.role, t.dataset.id, t.dataset.page, t.dataset.row);
+  if (t.dataset.role.startsWith('delivery-credit-')) return deliveryCreditAction(t.dataset.role, t.dataset.id, t.dataset.row);
   const role = t.dataset.role, id = t.dataset.id;
   if (role === 'paper-row-edit') { openPaperRowCorrection(Number(t.dataset.doc), Number(t.dataset.row)); return; }
   // v399: "בנייר כתוב 12 × ₪9.10" — חלון התיקון הקיים, ממולא במה שקריאה אחרת ראתה; העובד משווה לנייר ומאשר.
@@ -28761,22 +28259,16 @@ app.addEventListener('click', (e) => {
       receiptNoDoc = true; receiptAttachTarget = null;
       receiptOpened = true; editingNotes = false; anchorFixHint = '';
       receiptDupConfirmed = false; receiptDepositWaived = false; receiptUnitsWaived = false;
-      // v366: זיכוי שצולם במסך הצילום שייך לקליטה עם נייר. בלי תעודה אין חוסר לטעון עליו —
-      // הזיכויים יורדים לפני שהתור נבדק: קריאה שרצה להם (או ממתינה) נעצרת ב-aiScanDropCancelled
-      // (הזיכוי כבר לא ברשימה → isCancelled), ולא יוצאת עוד שום קריאה בתשלום. חלון בדיקת
-      // הצילום — גם כשמוצג בו עמוד של זיכוי — נסגר ב-aiCloseOrientationReview שבתוך resetAiInvoiceScan(true).
       const droppedCredits = receiptDeliveryCredits.length > 0;
-      receiptDeliveryCredits = []; pendingReceipt = null; aiScanDropCancelled();
+      receiptDeliveryCredits = []; pendingReceipt = null;
       resetAiInvoiceScan(true); aiScanDocuments = [];
       receiptEntryMode = 'manual'; receiptPaperScanState = '';
       // v417: גם בלי תעודה — אותו חלון בדיקה (בלי רשימה): סורקים בו, ו"סיום" שומר; תעודה שמצלמים באמצע הופכת אותה לשורה-שורה
       saveReceiptDraft(); refreshReceipt(); openReceiptLinePending();
       if (droppedCredits) showToast('זיכוי מהנהג מצורף רק לקליטה עם תעודה.', null, null, 3600);
     };
-    // v366: זיכוי שכבר צולם (ובוודאי כזה שכבר נקרא בתשלום, או שקריאתו מחכה בשרת לאיסוף) לא נמחק
-    // בלחיצה אחת בטעות — שואלים קודם, כמו ב"ביטול תעודה". כרטיס ריק שהמצלמה שלו בוטלה לא שווה שאלה.
-    if (receiptDeliveryCredits.some(c => c.pages.length || c.status !== 'capture')) {
-      showConfirm('אין תעודה בכלל', 'צילמת זיכוי מהנהג. בקליטה בלי תעודה הזיכוי יוסר ויהיה צריך לצלם אותו שוב. להמשיך בלי הזיכוי?', 'המשך בלי זיכוי', openNoDoc);
+    if (receiptDeliveryCredits.length) {
+      showConfirm('אין תעודה בכלל', 'בקליטה בלי תעודה יוסר הזיכוי מהטיוטה. להמשיך בלי הזיכוי?', 'המשך בלי זיכוי', openNoDoc);
     } else openNoDoc();
   }
   // v306: הנייר נמצא באמצע הסריקה — פותחים את שדות העוגנים, ומרגע שיש בהם
