@@ -413,7 +413,7 @@ test('פעולה על תעודה מציירת מחדש את המסך המאוח�
   const c = setup();
   c.run("setView('receiptsHistory')");
   c.click('rv-approve', 'ret-pending');
-  assert.deepEqual(json(c, 'testConfirms.map(x => x.title)'), ['אישור תעודת זיכוי']);
+  assert.deepEqual(json(c, 'testConfirms.map(x => x.title)'), ['אישור זיכוי ישיר']);
   c.run("approveReturnAsSent('ret-pending', 38.88)");
   await new Promise(resolve => setImmediate(resolve)); // השמירה בענן (המזויף) מסתיימת
   assert.equal(view(c), 'receiptsHistory', 'נשארים באותו מסך');

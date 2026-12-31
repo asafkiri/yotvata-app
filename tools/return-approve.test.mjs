@@ -20,7 +20,7 @@ const LINES = [
 ];
 const SENT_EX = 38.88;
 
-function setup(extra) {
+function setup(extra, { mockConfirm = true } = {}) {
   const c = runtime(SUPPLIER);
   c.context.testConfirms = [];
   const ret = Object.assign({
@@ -35,8 +35,8 @@ function setup(extra) {
     returns = [${JSON.stringify(ret)}];
     receipts = []; receiptsHistoryFilter = 'all';
     currentView = 'receiptsHistory'; // v378: היסטוריית החזרות חיה בתוך מסך התעודות המאוחד
-    showConfirm = (title, msg, okText, cb) => { testConfirms.push({ title, msg, okText, cb }); };
   `);
+  if (mockConfirm) c.run('showConfirm = (title, msg, okText, cb) => { testConfirms.push({ title, msg, okText, cb }); };');
   return c;
 }
 const writesFor = c => json(c, "testWrites.filter(w => w.op === 'update' && String(w.path).indexOf('ret-1') > -1)");
@@ -69,16 +69,33 @@ test('תעודה מאומתת אינה מציעה אישור', () => {
   assert.equal(writesFor(c).length, 0);
 });
 
-test('"אישור" רושם בדיוק את מה שהוחזר וסוגר את התעודה בלי פער', () => {
-  const c = setup();
+test('ביטול אישור ישיר משאיר את התעודה פתוחה וחלון האישור הבא מוצג כרגיל', () => {
+  const c = setup({ totalExVat: 322.23, totalIncVat: 380.23 }, { mockConfirm: false });
   c.click('rv-approve', 'ret-1');
-  const confirm = json(c, 'testConfirms.map(x => ({ title: x.title, msg: x.msg, okText: x.okText }))');
-  assert.equal(confirm.length, 1, 'שואלים לפני שסוגרים');
-  assert.equal(confirm[0].title, 'אישור תעודת זיכוי');
-  assert.ok(confirm[0].msg.includes('₪' + c.run('fmtMoney(' + SENT_EX + ')')), 'החלון אומר את הסכום שיירשם');
+  assert.equal(c.node('confirmCreditAmount').textContent, '₪322.23');
+  c.events.get('confirmCancel:click')();
+  assert.equal(c.node('confirmModal').classList.contains('hidden'), true);
+  assert.equal(c.run('confirmCb'), null);
+  assert.equal(c.run('returns[0].credited'), false);
+  assert.equal(writesFor(c).length, 0);
+  c.run("showConfirm('מחיקה', 'למחוק?', 'מחק', () => {})");
+  assert.equal(c.node('confirmModal').dataset.mode, 'default');
+  assert.equal(c.node('confirmCreditAmount').textContent, '');
+  assert.equal(c.node('confirmOk').textContent, 'מחק');
+});
+
+test('"אישור" רושם בדיוק את מה שהוחזר וסוגר את התעודה בלי פער', () => {
+  const c = setup({}, { mockConfirm: false });
+  c.click('rv-approve', 'ret-1');
+  assert.equal(c.node('confirmModal').classList.contains('hidden'), false);
+  assert.equal(c.node('confirmModal').dataset.mode, 'credit');
+  assert.equal(c.node('confirmTitle').textContent, 'אישור זיכוי ישיר');
+  assert.equal(c.node('confirmCreditAmount').textContent, '₪38.88');
+  assert.equal(c.node('confirmMsg').textContent, 'זה מה שזוכה?');
+  assert.equal(c.node('confirmOk').textContent, 'כן, אשר');
   assert.equal(writesFor(c).length, 0, 'עד שלא אישרו — לא נכתב דבר');
 
-  c.run('testConfirms[0].cb()');
+  c.events.get('confirmOk:click')();
   const writes = writesFor(c);
   assert.equal(writes.length, 1);
   assert.deepEqual(withoutTime(writes[0].data), { credited: true, creditNoteTotal: SENT_EX, creditStatus: 'ok' });

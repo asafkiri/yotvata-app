@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>הזמנות יטבתה - v431 קליטת סחורה</title>
+    <title>הזמנות יטבתה - v432 אישור זיכוי ישיר</title>
 
     <!-- PWA: התקנה כאפליקציה במסך מלא (אנדרואיד + אייפון) -->
     <meta name="mobile-web-app-capable" content="yes">
@@ -31,6 +31,19 @@
       /* v409: חלון הבדיקה (שורה-שורה / חוסרים ועודפים) — מרוחב 640px חלון ממורכז בגובה מוגבל; בטלפון הוא על כל המסך (h-full) */
       @media (min-width: 640px) { .quantity-modal-box { max-height: 90vh; max-height: 90dvh; } }
       .btn-tap:active { transform: scale(.93); }
+      #confirmCredit { display:none; }
+      #confirmModal[data-mode="credit"] #confirmIcon { display:none; }
+      #confirmModal[data-mode="credit"] #confirmTitle { font-size:1.25rem; }
+      #confirmModal[data-mode="credit"] #confirmCredit {
+        display:block; container-type:inline-size; margin:.5rem 0 1rem; color:#475569; font-weight:700;
+      }
+      #confirmCreditAmount {
+        display:block; color:#047857; font-weight:900; line-height:1.2; font-variant-numeric:tabular-nums;
+        font-size:min(10vw, 2.75rem); font-size:min(14cqi, 3rem);
+      }
+      #confirmModal[data-mode="credit"] #confirmMsg { color:#0f172a; font-size:1.625rem; line-height:1.25; font-weight:900; }
+      #confirmModal[data-mode="credit"] button { font-size:1.25rem; }
+      #confirmModal[data-mode="credit"] #confirmOk { background:#047857; }
       .row-card { transition: background-color .15s ease, border-color .15s ease; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
       .row-card input { -webkit-user-select: text; user-select: text; }
       details > summary { list-style: none; cursor: pointer; }
@@ -151,7 +164,7 @@
     <!-- תוכן ראשי -->
     <div id="draftHandoffBanner" class="max-w-3xl mx-auto px-4" aria-live="polite"></div>
     <main id="app" class="max-w-3xl mx-auto p-4"></main>
-    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v431 קליטת סחורה</div>
+    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v432 אישור זיכוי ישיר</div>
 
     <!-- כפתור סיום הזמנה (צף) -->
     <div id="cartWrap" class="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none px-4 z-20">
@@ -192,6 +205,7 @@
         <div class="p-6 text-center">
           <div id="confirmIcon" class="mx-auto mb-3 w-14 h-14 rounded-full bg-red-50 flex items-center justify-center"><i class="fa-solid fa-triangle-exclamation text-red-500 text-2xl"></i></div>
           <h3 id="confirmTitle" class="font-black text-lg text-slate-800 mb-1">אישור</h3>
+          <div id="confirmCredit"><bdi id="confirmCreditAmount" dir="ltr"></bdi>ללא מע״מ</div>
           <p id="confirmMsg" class="text-slate-500 text-sm"></p>
         </div>
         <div class="flex gap-2 p-4 pt-0">
@@ -720,7 +734,7 @@ const draftHandoffs = {}, handoffFinalizing = {}, handoffFinishPlans = {};
 let handoffApplying = false, handoffUserEdit = false, receiptFinalizing = false;
 let localReceivingFinalizer = null, receiptLocalEpoch = 0, qtyReceiptEpoch = null, scanReceiptEpoch = null, scannerEpoch = 0;
 let orderDraftId = null, orderDraftNote = '';
-const APP_VERSION = '431'; // קליטת סחורה
+const APP_VERSION = '432'; // אישור זיכוי ישיר
 // v398: תווית הגרסה ביומן הפעולות ובקובץ הגיבוי (עד כאן מחרוזת קבועה שנשארה 'v396_second_strong_read')
 const APP_VERSION_LABEL = 'v' + APP_VERSION + '_line_clear';
 let receiptAnalysisCache = null, receiptAnalysisPending = null;
@@ -6465,9 +6479,8 @@ function openReturnApproveConfirm(id) {
   if (inp && parseNoteVal(inp.value) != null) { verifyReturnInline(id); return; }
   const amount = retVerifyAmount(r);
   if (!retVerifyApprovable(r)) { showToast('אין סכום מלא לאישור — הקלד את סכום תעודת הזיכוי', null, null, 2600); return; }
-  showConfirm('אישור תעודת זיכוי',
-    'לאשר שהספק זיכה בדיוק ₪' + fmtMoney(amount) + ' (ללא מע״מ) — כל מה שהוחזר? התעודה תיסגר בלי פער, בלי להקליד את הסכום.',
-    'אשר תעודה', () => approveReturnAsSent(id, amount));
+  showConfirm('אישור זיכוי ישיר', 'זה מה שזוכה?', 'כן, אשר',
+    () => approveReturnAsSent(id, amount), { creditAmount: amount });
 }
 // האישור הוא הקלדה של הסכום שהוצג בחלון, ולכן הוא עובר באותו מסלול כמו
 // "בדוק". אם התעודה השתנתה בזמן שהחלון היה פתוח (עריכה ממכשיר אחר), סכום
@@ -7093,11 +7106,14 @@ async function performSend(contact) {
 
 // ===== חלון אישור =====
 let confirmCb = null;
-function showConfirm(title, msg, okText, cb) {
+function showConfirm(title, msg, okText, cb, { creditAmount } = {}) {
+  const m = $('confirmModal');
+  m.dataset.mode = creditAmount == null ? 'default' : 'credit';
+  $('confirmCreditAmount').textContent = creditAmount == null ? '' : '₪' + fmtMoney(creditAmount);
   $('confirmTitle').textContent = title; $('confirmMsg').textContent = msg; $('confirmOk').textContent = okText || 'מחק';
   const kind=handoffKind();
   confirmCb = !kind || cb.allowReadOnly ? cb : function(){if(canEditDraft(kind))return cb();};
-  const m = $('confirmModal'); m.classList.remove('hidden'); m.classList.add('flex');
+  m.classList.remove('hidden'); m.classList.add('flex');
 }
 function hideConfirm() { const m = $('confirmModal'); m.classList.add('hidden'); m.classList.remove('flex'); confirmCb = null; }
 
