@@ -661,10 +661,10 @@ test('17. בדיקה שכבר התחילה ונבנית מחדש כי המוצר
   assert.equal(e.run('receiptLineNotice'), null); assert.deepEqual(marks(e), ['milk:ok,cottage:,cream:']);
 });
 
-test('18. הגרסה עלתה ל-431, כולל הכותרת וה-service worker', () => {
+test('18. הגרסה עלתה ל-432, כולל הכותרת וה-service worker', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /const APP_VERSION = '431'/);
-  assert.match(html, /<title>הזמנות יטבתה - v431 קליטת סחורה<\/title>/);
-  assert.match(html, /id="verBadge"[^>]*>v431 קליטת סחורה</);
-  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v431/);
+  assert.match(html, /const APP_VERSION = '432'/);
+  assert.match(html, /<title>הזמנות יטבתה - v432 אישור זיכוי ישיר<\/title>/);
+  assert.match(html, /id="verBadge"[^>]*>v432 אישור זיכוי ישיר</);
+  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v432/);
 });
