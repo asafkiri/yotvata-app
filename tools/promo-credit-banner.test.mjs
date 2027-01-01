@@ -135,10 +135,10 @@ test('בלי הפניות לאימות המרכזת שנמחק: כרטיס הז�
   assert.doesNotMatch(html, /באימות מרכזת|id="rcSupplierInc"|data-role="rc-supplier-/);
 });
 
-test('הגרסה עלתה ל-433, כולל הכותרת וה-service worker', () => {
+test('הגרסה עלתה ל-434, כולל הכותרת וה-service worker', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /const APP_VERSION = '433'/);
-  assert.match(html, /<title>הזמנות יטבתה - v433 איחוד לשלט אחד<\/title>/);
-  assert.match(html, /id="verBadge"[^>]*>v433 איחוד לשלט אחד</);
-  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v433/);
+  assert.match(html, /const APP_VERSION = '434'/);
+  assert.match(html, /<title>הזמנות יטבתה - v434 מוצרים בשלט מאוחד<\/title>/);
+  assert.match(html, /id="verBadge"[^>]*>v434 מוצרים בשלט מאוחד</);
+  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v434/);
 });
