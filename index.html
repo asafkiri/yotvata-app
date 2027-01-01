@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>הזמנות יטבתה - v432 אישור זיכוי ישיר</title>
+    <title>הזמנות יטבתה - v433 איחוד לשלט אחד</title>
 
     <!-- PWA: התקנה כאפליקציה במסך מלא (אנדרואיד + אייפון) -->
     <meta name="mobile-web-app-capable" content="yes">
@@ -164,7 +164,7 @@
     <!-- תוכן ראשי -->
     <div id="draftHandoffBanner" class="max-w-3xl mx-auto px-4" aria-live="polite"></div>
     <main id="app" class="max-w-3xl mx-auto p-4"></main>
-    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v432 אישור זיכוי ישיר</div>
+    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v433 איחוד לשלט אחד</div>
 
     <!-- כפתור סיום הזמנה (צף) -->
     <div id="cartWrap" class="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none px-4 z-20">
@@ -734,7 +734,7 @@ const draftHandoffs = {}, handoffFinalizing = {}, handoffFinishPlans = {};
 let handoffApplying = false, handoffUserEdit = false, receiptFinalizing = false;
 let localReceivingFinalizer = null, receiptLocalEpoch = 0, qtyReceiptEpoch = null, scanReceiptEpoch = null, scannerEpoch = 0;
 let orderDraftId = null, orderDraftNote = '';
-const APP_VERSION = '432'; // אישור זיכוי ישיר
+const APP_VERSION = '433'; // איחוד לשלט אחד
 // v398: תווית הגרסה ביומן הפעולות ובקובץ הגיבוי (עד כאן מחרוזת קבועה שנשארה 'v396_second_strong_read')
 const APP_VERSION_LABEL = 'v' + APP_VERSION + '_line_clear';
 let receiptAnalysisCache = null, receiptAnalysisPending = null;
@@ -25742,12 +25742,12 @@ async function saveAppConfig() {
   if (!saved) return;
   showToast('ההגדרות נשמרו — מע״מ ' + r2(v) + '% · רווח ' + r2(m) + '%', null, null, 2600);
 }
-function signMaxCost(promoId) {
-  const pr = promos.find(p => p.id === promoId);
-  if (!pr || !Array.isArray(pr.productIds)) return 0;
-  let mx = 0;
-  pr.productIds.forEach(pid => { const p = products.find(x => x.id === pid); const c = Number(p && p.price) || 0; if (c > mx) mx = c; });
-  return mx;
+// בכל מבצע כל המוצרים מקבלים אותו אחוז. משווים בין מבצעים רק אחרי ההנחה של כל אחד.
+function signPromoBasis(pr, items) {
+  const fullCost = items.reduce((mx, p) => Math.max(mx, Number(p.price) || 0), 0);
+  const promoPct = r2(pr.pct);
+  const cost = promoPct > 0 ? r2(fullCost * (1 - promoPct / 100)) : fullCost;
+  return { fullCost, promoPct, cost };
 }
 // עיגול "חנות": מעל .2 → .9 של אותו שקל (13.3→13.9); .2 ומטה → .9 הקודם (13.2→12.9)
 function roundNine(v) {
@@ -25766,19 +25766,14 @@ function shelfRecommendedPrice(p) {
 }
 function signRecommend(s) {
   if (signIsInternal(s)) return signRecommendInternal(s);
-  const pr = promos.find(p => p.id === s.promoId);
+  const pr = s.combined ? null : promos.find(p => p.id === s.promoId);
   if (s.kind === 'pct') {
     const pct = pr ? r2(Number(pr.pct) || 0) : 0;
     return pct > 0 ? { type: 'pct', value: pct } : null;
   }
-  const fullCost = signMaxCost(s.promoId);
-  if (!(fullCost > 0)) return null;
-  // v192: העלות להמלצה היא העלות בפועל בתקופת המבצע — אחרי אחוז ההנחה
-  // מהספק. קודם תומחר ממחיר המאגר המלא, ולכן 25% הרווח שהוצגו היו בפועל
-  // גבוהים בהרבה, והשלט יצא יקר מהמתוכנן. השלט ממילא תקף רק עד סוף
-  // המבצע, כך שהעלות המוזלת היא הנכונה לתקופה שלו.
-  const promoPct = pr ? r2(Number(pr.pct) || 0) : 0;
-  const cost = promoPct > 0 ? r2(fullCost * (1 - promoPct / 100)) : fullCost;
+  const basis = s.combined ? s.combined.basis : pr && signPromoBasis(pr, signProductsFor(s));
+  if (!basis || !(basis.fullCost > 0)) return null;
+  const { cost, fullCost, promoPct } = basis;
   if (s.kind === 'unit') return { type: 'price', value: roundNine(cost * (1 + VAT) * signMarginFactor()), cost: cost, fullCost: fullCost, promoPct: promoPct };
   if (s.kind === 'bundle') {
     const q = parseInt(s.qty, 10);
@@ -25801,7 +25796,10 @@ function signRecInnerHtml(s, idx) {
       '<button data-role="sign-apply-rec" data-id="' + idx + '" class="btn-tap shrink-0 text-[11px] font-black text-amber-900 bg-amber-200 px-2.5 py-1.5 rounded-md">השתמש</button>' +
     '</div>';
   }
-  label = rec.type === 'pct'
+  if (s.combined) {
+    label = 'מחיר מומלץ <b class="text-sm">₪' + fmtMoney(rec.value) + '</b>' +
+      ' <span class="opacity-80">(לפי העלות הגבוהה אחרי הנחה, ₪' + fmtMoney(rec.cost) + ' ליח׳)</span>';
+  } else label = rec.type === 'pct'
     ? 'המלצה: <b>' + rec.value + '%</b> <span class="opacity-70">(ההנחה שקיבלת מהספק)</span>'
     : 'המלצת מחיר: <b>₪' + formatRecommendedPrice(rec.value) + '</b> <span class="opacity-70">(' + (rec.promoPct > 0 ? 'עלות במבצע ₪' + fmtMoney(rec.cost) + ' — ' + r2(rec.promoPct) + '% הנחה ממחיר ₪' + fmtMoney(rec.fullCost) : 'עלות מקס׳ ₪' + fmtMoney(rec.cost)) + ' + מע״מ + ' + r2(Number(signMarginPct) || 0) + '% רווח)</span>';
   return '<div class="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">' +
@@ -25821,11 +25819,75 @@ function signPickToggle(promoId) {
   const pr = promos.find(p => p.id === promoId); if (!pr) return;
   signMaker.signs.push({ promoId: promoId, kind: 'bundle', title: pr.name || ('מבצע ' + pr.pct + '%'), price: '', qty: '', pct: '', note: '', oldPrice: '', validUntil: (pr.end ? dDisp(pr.end) : '') });
   renderSignMaker();
+  // הכפתור החדש מגדיל את הפס התחתון. משאירים את השורה שסומנה מעליו.
+  if (signMaker.signs.length === 2) {
+    const row = Array.from(app.querySelectorAll('[data-role="sign-pick"]')).find(el => el.dataset.id === promoId);
+    const bar = app.querySelector('[data-role="sign-combine"]').parentElement;
+    if (row) window.scrollBy(0, Math.max(0, row.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 8));
+  }
 }
-function signProductsOf(promoId) {
-  const pr = promos.find(p => p.id === promoId);
-  if (!pr || !Array.isArray(pr.productIds)) return [];
-  return pr.productIds.map(pid => products.find(x => x.id === pid)).filter(Boolean).map(p => ({ name: p.name || '', barcode: p.barcode || '' }));
+function combinedSignTitle(names, items) {
+  // שם מבצע יכול להסתיים במספר בלבד. מציגים משקל משותף רק כשהמוצרים מאשרים אותו.
+  const labels = [...new Set(names.map(name => name.trim()).filter(Boolean))];
+  const weights = items.map(p => (p.name || '').match(/(?:^|\s)(\d+)\s*גרם(?:\s|$)/));
+  const grams = weights[0] && weights[0][1];
+  if (grams && weights.every(w => w && w[1] === grams)) {
+    const suffix = new RegExp('\\s+' + grams + '(?:\\s*גרם)?$');
+    if (labels.length && labels.every(label => suffix.test(label))) {
+      const parts = labels.map(label => label.replace(suffix, '').trim().replace(/^סלטי$/, 'סלטים'));
+      const last = parts.pop();
+      return (parts.length ? parts.join(', ') + ' ו' : '') + last + ' ' + grams + ' גרם';
+    }
+  }
+  return labels.join(' / ') || 'מבצע משותף';
+}
+function combineSelectedSigns() {
+  if (!signMaker || signMaker.mode === 'internal' || signMaker.step !== 'pick' || signMaker.signs.length < 2) return;
+  const selected = signMaker.signs.map(s => promos.find(pr => pr.id === s.promoId));
+  if (selected.some(pr => !pr || !pr.start || !pr.end || !pr.productIds?.length)) {
+    showToast('חסרים פרטי מבצע. בחר שוב את המבצעים', null, null, 3000); return;
+  }
+  const start = selected.map(pr => pr.start).sort().pop();
+  const end = selected.map(pr => pr.end).sort()[0];
+  if (start > end || end < todayStr()) {
+    showToast('אין תאריך משותף למבצעים. אפשר להמשיך לשלטים נפרדים', null, null, 3500); return;
+  }
+  const unique = new Map(), groups = [];
+  let basis = null, missingPrice = false;
+  for (const pr of selected) {
+    const items = pr.productIds.map(id => products.find(p => p.id === id));
+    if (items.some(p => !p)) {
+      showToast('חסר מוצר במאגר של ' + pr.name + '. בדוק את המבצע', null, null, 3000); return;
+    }
+    const offer = signPromoBasis(pr, items);
+    const priced = items.every(p => Number(p.price) > 0);
+    if (!priced) missingPrice = true;
+    groups.push({ name: pr.name || '', pct: offer.promoPct, cost: priced ? offer.cost : null });
+    if (!basis || offer.cost > basis.cost) basis = offer;
+    for (const p of items) {
+      const key = normalizeBarcode(p.barcode) || 'id:' + p.id;
+      if (!unique.has(key)) unique.set(key, p);
+    }
+  }
+  const items = [...unique.values()];
+  const sign = {
+    combined: { groups, items, basis: missingPrice ? null : basis },
+    title: combinedSignTitle(groups.map(g => g.name), items), kind: 'unit', price: '', qty: '', oldPrice: '',
+    validUntil: dDisp(end), note: start > todayStr() ? 'החל מ־' + dDisp(start) : ''
+  };
+  // האיחוד שייך לעורך בלבד. חזרה משחזרת גם עריכות ופריסה של שלטים נפרדים.
+  signMaker = { step: 'edit', signs: [sign], perPage: signMaker.perPage, small: signMaker.small,
+    selection: signMaker, pickScroll: window.scrollY };
+  renderSignMaker();
+  window.scrollTo(0, 0);
+}
+function signBackToPick() {
+  if (!signMaker) return;
+  const { selection, pickScroll } = signMaker;
+  if (selection) signMaker = selection;
+  signMaker.step = 'pick';
+  renderSignMaker();
+  if (selection) window.scrollTo(0, pickScroll);
 }
 // ===== v239: שלטי מבצע פנימי של החנות =====
 // מבצע שלנו, לא של הספק: אין הנחת ספק להישען עליה, ולכן המחיר המומלץ
@@ -25835,11 +25897,9 @@ function signProductsOf(promoId) {
 function signIsInternal(s) { return !!(s && s.mode === 'internal'); }
 function signProductsFor(s) {
   if (!s) return [];
-  if (signIsInternal(s)) {
-    return (s.productIds || []).map(pid => products.find(x => x.id === pid)).filter(Boolean)
-      .map(p => ({ name: p.name || '', barcode: p.barcode || '' }));
-  }
-  return signProductsOf(s.promoId);
+  if (s.combined) return s.combined.items;
+  const source = signIsInternal(s) ? s : promos.find(pr => pr.id === s.promoId);
+  return (source?.productIds || []).map(pid => products.find(p => p.id === pid)).filter(Boolean);
 }
 function newInternalSign() {
   return { mode: 'internal', productIds: [], marginPct: '', kind: 'unit', title: '', price: '', qty: '', pct: '', note: '', oldPrice: '', validUntil: '' };
@@ -25848,7 +25908,7 @@ function signInternalMarginPct(s) {
   const v = parseFloat(((s && s.marginPct) || '').toString().replace(',', '.'));
   return (isFinite(v) && v >= 0) ? r2(v) : null;
 }
-// מוצר הבסיס לתמחור: היקר בסל — בדיוק כמו signMaxCost בשלטי הספק, כדי
+// מוצר הבסיס לתמחור: היקר בסל — בדיוק כמו בשלטי הספק, כדי
 // שאף מוצר בשלט לא יימכר מתחת לרווח המבוקש.
 function signInternalBasis(s) {
   let best = null, bestCost = 0;
@@ -26108,16 +26168,29 @@ function renderSignPick() {
       '</div>' +
     '</button>';
   });
+  const canCombine = signMaker.signs.length >= 2;
   app.innerHTML =
     '<div class="px-1 py-1 mb-2"><h2 class="font-black text-2xl text-slate-800">הכנת שלט</h2><div class="text-xs text-slate-400 mt-0.5">בחר עד ' + SIGN_MAX + ' מבצעים לדף אחד — השלט מושך את מוצרי המבצע אוטומטית</div></div>' +
     (selectable.length ? rows : '<div class="text-center text-slate-400 py-10 font-bold">אין מבצעים פעילים או עתידיים</div>') +
-    '<div class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-3 flex gap-2 z-40">' +
+    '<div class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-3 z-40">' +
+      (canCombine ? '<button data-role="sign-combine" class="btn-tap w-full mb-2 py-3 rounded-xl font-black bg-blue-600 text-white"><i class="fa-solid fa-link ml-1"></i> איחוד לשלט אחד</button>' : '') +
+      '<div class="flex gap-2">' +
       '<button data-role="sign-cancel" class="btn-tap flex-1 py-3 rounded-xl font-black bg-slate-100 text-slate-600">ביטול</button>' +
       '<button data-role="sign-next" class="btn-tap flex-1 py-3 rounded-xl font-black ' + (signMaker.signs.length ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-400') + '">המשך (' + signMaker.signs.length + ')</button>' +
-    '</div><div class="pb-24"></div>';
+    '</div></div><div class="' + (canCombine ? 'pb-40' : 'pb-24') + '"></div>';
 }
 function signKindBtn(idx, kind, label, cur) {
   return '<button data-role="sign-kind" data-id="' + idx + '" data-kind="' + kind + '" class="btn-tap flex-1 py-2 rounded-lg text-[11px] font-black ' + (cur === kind ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600') + '">' + label + '</button>';
+}
+function combinedSignInfo(combined, list) {
+  return '<div class="bg-blue-50 rounded-xl p-2.5 mb-2 text-blue-950">' +
+    '<div class="font-black text-sm mb-1">' + combined.groups.length + ' מבצעים · ' + (combined.items.length === 1 ? 'מוצר אחד' : combined.items.length + ' מוצרים') + '</div>' +
+    '<table class="w-full text-right text-xs"><thead class="text-slate-500"><tr><th>מבצע</th><th>הנחת ספק</th><th>עלות מרבית ליח׳</th></tr></thead><tbody>' +
+      combined.groups.map(g => '<tr class="font-bold"><td class="py-1">' + htmlEscape(g.name) + '</td><td>' + g.pct + '%</td><td>' +
+        (g.cost == null ? '—' : '₪' + fmtMoney(g.cost)) + '</td></tr>').join('') +
+    '</tbody></table>' +
+    (!combined.basis ? '<div class="text-xs text-amber-900">חסרה עלות למוצר. הזן מחיר ידנית.</div>' : '') +
+    '<details class="mt-1"><summary class="cursor-pointer text-xs font-bold text-blue-700 py-1">מוצרים וברקודים</summary>' + list + '</details></div>';
 }
 function signEditCard(s, idx) {
   const prods = signProductsFor(s);
@@ -26128,8 +26201,8 @@ function signEditCard(s, idx) {
     ? '<div class="mb-2 rounded-lg border border-slate-200 bg-slate-50 p-2 max-h-28 overflow-y-auto">' +
         '<div class="text-[10px] font-black text-slate-400 mb-1"><i class="fa-solid fa-basket-shopping"></i> המוצרים במבצע — לעזרה בניסוח הכותרת</div>' +
         prods.map(p =>
-          '<div class="text-[11px] font-bold text-slate-700 leading-snug">• ' + (p.name || p.barcode || '(ללא שם)') +
-          (p.name && p.barcode ? ' <span class="text-slate-400 font-normal">· ' + p.barcode + '</span>' : '') +
+          '<div class="text-[11px] font-bold text-slate-700 leading-snug">• ' + htmlEscape(p.name || p.barcode || '(ללא שם)') +
+          (p.name && p.barcode ? ' <span class="text-slate-400 font-normal">· ' + htmlEscape(p.barcode) + '</span>' : '') +
           '</div>').join('') +
       '</div>'
     : '';
@@ -26143,14 +26216,15 @@ function signEditCard(s, idx) {
     fields = '<div class="flex-1"><label class="text-[10px] font-bold text-slate-400 block mb-0.5">אחוז הנחה (%)</label><input data-role="sign-f" data-id="' + idx + '" data-f="pct" type="text" inputmode="decimal" value="' + (s.pct || '') + '" class="w-full h-10 text-center font-black border-2 border-slate-200 rounded-lg outline-none focus:border-rose-500" placeholder="10"></div>';
   }
   return '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm mb-3">' +
+    (s.combined ? combinedSignInfo(s.combined, prodListHtml) :
     '<div class="flex items-center justify-between gap-2 mb-1.5">' +
       '<div class="text-[10px] font-black text-slate-400">שלט ' + (idx + 1) + ' · ' + prods.length + ' מוצרים' + (isInt ? ' <span class="text-amber-600">· מבצע פנימי</span>' : ' במבצע') + '</div>' +
       (isInt ? '<button data-role="sign-edit-prods" data-id="' + idx + '" class="btn-tap text-[10px] font-black text-amber-700 bg-amber-100 px-2 py-1 rounded-md"><i class="fa-solid fa-pen"></i> מוצרים</button>' : '') +
     '</div>' +
-    prodListHtml +
+    prodListHtml) +
     '<label class="text-[10px] font-bold text-slate-400 block mb-0.5">כותרת השלט</label>' +
-    '<input data-role="sign-f" data-id="' + idx + '" data-f="title" type="text" value="' + (s.title || '').replace(/"/g, '&quot;') + '" class="w-full h-10 px-2 font-black border-2 border-slate-200 rounded-lg outline-none focus:border-rose-500 mb-2">' +
-    '<div class="flex gap-1.5 mb-2">' + signKindBtn(idx, 'unit', 'מחיר ליח׳', s.kind) + signKindBtn(idx, 'bundle', 'כמות במחיר', s.kind) + signKindBtn(idx, 'pct', '% הנחה', s.kind) + '</div>' +
+    '<input data-role="sign-f" data-id="' + idx + '" data-f="title" type="text" value="' + htmlEscape(s.title) + '" class="w-full h-10 px-2 font-black border-2 border-slate-200 rounded-lg outline-none focus:border-rose-500 mb-2">' +
+    '<div class="flex gap-1.5 mb-2">' + signKindBtn(idx, 'unit', 'מחיר ליח׳', s.kind) + signKindBtn(idx, 'bundle', 'כמות במחיר', s.kind) + (s.combined ? '' : signKindBtn(idx, 'pct', '% הנחה', s.kind)) + '</div>' +
     '<div class="flex gap-2 mb-2">' + fields +
       (s.kind !== 'pct' ? '<div class="w-24"><label class="text-[10px] font-bold text-slate-400 block mb-0.5">במקום ₪ (רשות)</label><input data-role="sign-f" data-id="' + idx + '" data-f="oldPrice" type="text" inputmode="decimal" value="' + (s.oldPrice || '') + '" class="w-full h-10 text-center font-black border-2 border-slate-200 rounded-lg outline-none focus:border-rose-500" placeholder="14"></div>' : '') +
     '</div>' +
@@ -26165,7 +26239,7 @@ function signEditCard(s, idx) {
       '<div class="flex-1"><label class="text-[10px] font-bold text-slate-400 block mb-0.5">הערה (לא חובה)</label><input data-role="sign-f" data-id="' + idx + '" data-f="note" type="text" value="' + (s.note || '').replace(/"/g, '&quot;') + '" class="w-full h-10 px-2 text-sm font-bold border-2 border-slate-200 rounded-lg outline-none focus:border-rose-500" placeholder="לדוגמה: לא כולל מהדורה מיוחדת"></div>' +
     '</div>' +
     // v256: הצירוף לבחירה פר מבצע — וי בכרטיס של כל שלט, לא מתג אחד לכל הדף
-    (s.promoId ? '<button data-role="sign-with-barcodes" data-id="' + idx + '" class="btn-tap w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center gap-2 text-right"><i class="fa-solid ' + (s.withBarcodes ? 'fa-square-check text-rose-600' : 'fa-square text-slate-300') + ' text-xl shrink-0"></i><span class="font-black text-xs text-slate-600">צרף דף ברקודים לקופה למבצע הזה</span></button>' : '') +
+    (!isInt ? '<button data-role="sign-with-barcodes" data-id="' + idx + '" class="btn-tap w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center gap-2 text-right"><i class="fa-solid ' + (s.withBarcodes ? 'fa-square-check text-rose-600' : 'fa-square text-slate-300') + ' text-xl shrink-0"></i><span class="font-black text-xs text-slate-600">צרף דף ברקודים לקופה למבצע הזה</span></button>' : '') +
   '</div>';
 }
 function signSmallPage() { return !!(signMaker && signMaker.perPage === 2 && signMaker.small); }
@@ -26176,14 +26250,16 @@ function signLayoutBtn(pp, small, label) {
 function renderSignPreview() {
   const cards = signMaker.signs.map(signEditCard).join('');
   app.innerHTML =
-    '<div class="px-1 py-1 mb-2"><h2 class="font-black text-2xl text-slate-800">עריכת שלטים</h2><div class="text-xs text-slate-400 mt-0.5">מלא את הפרטים — התצוגה למטה מתעדכנת חי. המספרים לא נמשכים מהמבצע.</div></div>' +
+    (signMaker.selection
+      ? '<h2 class="font-black text-2xl text-slate-800 mb-2">עריכת שלט מאוחד</h2>'
+      : '<div class="px-1 py-1 mb-2"><h2 class="font-black text-2xl text-slate-800">עריכת שלטים</h2><div class="text-xs text-slate-400 mt-0.5">מלא את הפרטים — התצוגה למטה מתעדכנת חי. המספרים לא נמשכים מהמבצע.</div></div>') +
     cards +
     // v374: ארבעה כפתורים כבר לא נכנסים לצד הכותרת בטלפון — שורה משלהם
     '<div class="px-1 mt-4 mb-1.5"><div class="text-xs font-black text-slate-500 mb-1.5"><i class="fa-solid fa-eye"></i> תצוגה מקדימה של הדף</div>' +
       '<div class="grid grid-cols-4 gap-1">' + signLayoutBtn(4, false, '4 בדף') + signLayoutBtn(2, true, '2 בדף (קטן)') + signLayoutBtn(2, false, '2 בדף (גדול)') + signLayoutBtn(1, false, '1 בדף (רוחב)') + '</div></div>' +
     '<div id="signPages" class="bg-slate-200 rounded-2xl p-2.5 mb-3 space-y-1"></div>' +
     '<div class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-3 flex gap-2 z-40">' +
-      '<button data-role="sign-back" class="btn-tap px-4 py-3 rounded-xl font-black bg-slate-100 text-slate-600"><i class="fa-solid fa-arrow-right"></i></button>' +
+      '<button data-role="sign-back" aria-label="חזרה לבחירה" class="btn-tap px-4 py-3 rounded-xl font-black bg-slate-100 text-slate-600"><i class="fa-solid fa-arrow-right"></i>' + (signMaker.selection ? ' חזרה' : '') + '</button>' +
       '<button data-role="sign-download" class="btn-tap flex-1 py-3 rounded-xl font-black bg-rose-600 text-white flex items-center justify-center gap-2"><i class="fa-solid fa-share-nodes"></i> שתף / שמור תמונה</button>' +
     '</div><div class="pb-24"></div>';
   drawSignCanvas();
@@ -26445,7 +26521,7 @@ function drawSignCanvas() {
   // v258: השלטים ורצועות הברקודים זורמים יחד על פני כמה עמודים — רצועת
   // הברקודים נכנסת מיד אחרי השלט שסומן, לא כדף נפרד שכולו ברקודים,
   // והתצוגה המקדימה מציגה את כל העמודים כפי שיודפסו.
-  const wantsBarcodes = signMaker.signs.some(s => s.withBarcodes && s.promoId);
+  const wantsBarcodes = signMaker.signs.some(s => s.withBarcodes);
   if (wantsBarcodes && !window.JsBarcode && !drawSignCanvas._loading) {
     // טעינה עצלה: מציירים בינתיים בלי ברקודים גרפיים, ומציירים שוב כשנטען
     drawSignCanvas._loading = true;
@@ -26507,9 +26583,9 @@ function drawSignCanvas() {
 // הבא עם "(המשך)" כשאין מקום. קו מקווקו + מספריים = כאן גוזרים, זה לצוות.
 // גאומטריית הרצועה — משמשת גם את הציור וגם את חישוב "נכנס בעמוד" מראש
 function signStripMetrics(s, W, pad) {
-  if (!(s && s.withBarcodes && s.promoId)) return null;
-  const pr = promos.find(p => p.id === s.promoId); if (!pr) return null;
-  const prods = (pr.productIds || []).map(pid => products.find(p => p.id === pid)).filter(Boolean);
+  if (!s || !s.withBarcodes || signIsInternal(s)) return null;
+  const pr = s.combined ? { name: s.title || 'שלט מאוחד' } : promos.find(p => p.id === s.promoId);
+  const prods = signProductsFor(s);
   if (!prods.length) return null;
   const cols = W > 1500 ? 5 : 4;
   // v261: ברקוד מעט נמוך יותר ומתחתיו שם המוצר ושורת מחיר עלות
@@ -26573,7 +26649,7 @@ async function downloadSignImage() {
     return;
   }
   // רצועות ברקודים בלי הספרייה — טוענים ומציירים מחדש לפני הייצוא
-  if (signMaker.signs.some(s => s.withBarcodes && s.promoId) && !window.JsBarcode) {
+  if (signMaker.signs.some(s => s.withBarcodes) && !window.JsBarcode) {
     try { await ensureJsBarcode(); drawSignCanvas(); } catch (e) {}
   }
   const pages = signMaker._pages || [];
@@ -28594,6 +28670,7 @@ app.addEventListener('click', (e) => {
   else if (role === 'sign-del') signInternalDeleteSign(parseInt(t.dataset.i, 10));
   else if (role === 'sign-edit-prods') { if (signMaker) { const i = parseInt(id, 10); if (signMaker.signs[i]) { signMaker.editing = i; signMaker.step = 'pick'; signMaker.query = ''; renderSignMaker(); } } }
   else if (role === 'sign-pick') signPickToggle(id);
+  else if (role === 'sign-combine') combineSelectedSigns();
   else if (role === 'sign-cancel') { signMaker = null; setView('promos'); }
   else if (role === 'sign-next') {
     if (signMaker && signMaker.signs.length) {
@@ -28604,8 +28681,15 @@ app.addEventListener('click', (e) => {
       else { signMaker.step = 'edit'; renderSignMaker(); }
     }
   }
-  else if (role === 'sign-back') { if (signMaker) { signMaker.step = 'pick'; renderSignMaker(); } }
-  else if (role === 'sign-kind') { if (signMaker) { const s = signMaker.signs[parseInt(id, 10)]; if (s) { s.kind = t.dataset.kind; renderSignMaker(); } } }
+  else if (role === 'sign-back') signBackToPick();
+  else if (role === 'sign-kind') {
+    const s = signMaker && signMaker.signs[parseInt(id, 10)];
+    if (s) {
+      if (s.combined && s.kind !== t.dataset.kind) { s.price = ''; s.oldPrice = ''; }
+      s.kind = t.dataset.kind;
+      renderSignMaker();
+    }
+  }
   else if (role === 'sign-download') downloadSignImage();
   else if (role === 'sign-with-barcodes') { if (signMaker) { const s = signMaker.signs[parseInt(id, 10)]; if (s) { s.withBarcodes = !s.withBarcodes; const ic = t.querySelector('i'); if (ic) ic.className = 'fa-solid ' + (s.withBarcodes ? 'fa-square-check text-rose-600' : 'fa-square text-slate-300') + ' text-xl shrink-0'; buzz(10); drawSignCanvas(); } } }
   else if (role === 'sign-apply-rec') { if (signMaker) { const s = signMaker.signs[parseInt(id, 10)]; if (s) { const rec = signRecommend(s); if (rec) { if (rec.type === 'pct') s.pct = String(rec.value); else s.price = String(rec.value); renderSignMaker(); } } } }

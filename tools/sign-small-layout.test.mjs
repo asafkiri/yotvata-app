@@ -86,6 +86,9 @@ const testData = ${JSON.stringify({ products, promos })};
 products = testData.products; promos = testData.promos;
 aiRunAnalyzer = async () => {};
 window.t = {
+  data: testData,
+  codes: () => signProductsFor(signMaker.signs[0]).map(p => p.barcode),
+  stripCodes: () => signStripMetrics(signMaker.signs[0], 1240, 40).prods.map(p => p.barcode),
   state: () => ({ view: currentView, step: signMaker && signMaker.step, mode: signMaker && signMaker.mode || 'promo', perPage: signMaker && signMaker.perPage,
     small: !!(signMaker && signMaker.small), smallPage: typeof signSmallPage === 'function' && signSmallPage(),
     signs: signMaker ? signMaker.signs.map(s => ({ title: s.title, kind: s.kind, price: s.price, validUntil: s.validUntil, withBarcodes: !!s.withBarcodes })) : [] }),
@@ -310,6 +313,78 @@ async function pickSigns(a, ids, prices) {
   }
 }
 const cleanEnd = a => { assert.deepEqual(a.errors, []); assert.deepEqual(a.external, []); };
+
+test('איחוד רק לשלט — עלויות אחרי הנחה, ברקודים ייחודיים וחזרה לשלטים נפרדים', { skip }, async () => {
+  const a = await openApp();
+  try {
+    const original = await a.page.evaluate(() => {
+      const { products, promos } = window.t.data;
+      for (const p of products) { p.name += ' 400 גרם'; p.price = 10; }
+      products[4].price = 12;
+      products[5].barcode = ' ' + products[0].barcode;
+      Object.assign(promos[0], { name: 'סלטי 400', pct: 10, productIds: ['p0', 'p1', 'p2', 'p3'] });
+      Object.assign(promos[1], { name: 'טחינה 400', pct: 40, productIds: ['p4', 'p0', 'p5'], end: '2026-10-18' });
+      return window.t.data;
+    });
+    const codes = original.products.slice(0, 5).map(p => p.barcode);
+    await a.role('sign-start').click();
+    await a.role('sign-pick', '[data-id="promo_choco"]').click();
+    assert.equal(await a.role('sign-combine').count(), 0);
+    await a.role('sign-pick', '[data-id="promo_dessert"]').click();
+    await a.role('sign-combine').click();
+    const s = await a.state();
+    assert.equal(s.signs.length, 1);
+    assert.equal(s.signs[0].title, 'סלטים וטחינה 400 גרם');
+    assert.equal(s.signs[0].kind, 'unit');
+    assert.equal(s.signs[0].validUntil, '18.10.2026');
+    assert.equal(await a.role('sign-kind', '[data-kind="pct"]').count(), 0);
+    assert.deepEqual(await a.page.evaluate(() => window.t.codes()), codes);
+    await a.role('sign-apply-rec').click();
+    assert.equal((await a.state()).signs[0].price, '13.9'); // max(10 × 0.9, 12 × 0.6) = 9
+    await a.role('sign-kind', '[data-kind="bundle"]').click();
+    assert.equal((await a.state()).signs[0].price, '');
+    await a.role('sign-f', '[data-f="qty"]').fill('2');
+    await a.role('sign-apply-rec').click();
+    assert.equal((await a.state()).signs[0].price, '26.9');
+    await a.role('sign-with-barcodes').click();
+    assert.deepEqual(await a.page.evaluate(() => window.t.stripCodes()), codes);
+    await layoutBtn(a, L1).click();
+    await a.role('sign-back').click();
+    await a.role('sign-next').click();
+    const separate = await a.state();
+    assert.equal(separate.perPage, 4);
+    assert.deepEqual(separate.signs.map(x => x.title), ['סלטי 400', 'טחינה 400']);
+    assert.ok(separate.signs.every(x => !x.price && !x.withBarcodes));
+    assert.deepEqual(await a.page.evaluate(() => window.t.data), original);
+    cleanEnd(a);
+  } finally { await a.close(); }
+});
+
+test('איחוד דורש תוקף משותף ומאפשר תמחור ידני כשחסרה עלות', { skip }, async () => {
+  const a = await openApp();
+  try {
+    await a.page.evaluate(() => {
+      window.t.data.promos[0].end = '2026-10-15';
+      window.t.data.promos[1].start = '2026-10-16';
+    });
+    await a.role('sign-start').click();
+    for (const id of ['promo_choco', 'promo_dessert']) await a.role('sign-pick', '[data-id="' + id + '"]').click();
+    await a.role('sign-combine').click();
+    assert.equal((await a.state()).step, 'pick');
+    assert.match(await a.page.locator('#toastMsg').textContent(), /אין תאריך משותף/);
+    await a.page.evaluate(() => {
+      window.t.data.promos[1].start = '2026-10-15';
+      window.t.data.products[0].price = null;
+    });
+    await a.role('sign-combine').click();
+    assert.equal((await a.state()).signs[0].validUntil, '15.10.2026');
+    assert.match(await a.role('sign-f', '[data-f="note"]').inputValue(), /15\.10\.2026/);
+    assert.equal(await a.role('sign-apply-rec').count(), 0);
+    await a.role('sign-f', '[data-f="price"]').fill('18.90');
+    assert.equal((await a.state()).signs[0].price, '18.90');
+    cleanEnd(a);
+  } finally { await a.close(); }
+});
 
 test('"2 בדף (קטן)": ארבעה כפתורים, וכל עמוד הוא "2 בדף (גדול)" מוקטן ל־88% עם שוליים לבנים', { skip }, async () => {
   const a = await openApp();

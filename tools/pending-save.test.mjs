@@ -368,10 +368,10 @@ test('10. סגירה ופתיחה של האפליקציה עם ניסיון תל
   assert.ok(d.toasts.includes('התעודה נשמרה ✓'), d.toasts.join(' | '));
 });
 
-test('11. הגרסה עלתה ל-432, כולל הכותרת וה-service worker', () => {
+test('11. הגרסה עלתה ל-433, כולל הכותרת וה-service worker', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /const APP_VERSION = '432'/);
-  assert.match(html, /<title>הזמנות יטבתה - v432 אישור זיכוי ישיר<\/title>/);
-  assert.match(html, /id="verBadge"[^>]*>v432 אישור זיכוי ישיר</);
-  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v432/);
+  assert.match(html, /const APP_VERSION = '433'/);
+  assert.match(html, /<title>הזמנות יטבתה - v433 איחוד לשלט אחד<\/title>/);
+  assert.match(html, /id="verBadge"[^>]*>v433 איחוד לשלט אחד</);
+  assert.match(fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /yotvata-v433/);
 });
