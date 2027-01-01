@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>הזמנות יטבתה - v433 איחוד לשלט אחד</title>
+    <title>הזמנות יטבתה - v434 מוצרים בשלט מאוחד</title>
 
     <!-- PWA: התקנה כאפליקציה במסך מלא (אנדרואיד + אייפון) -->
     <meta name="mobile-web-app-capable" content="yes">
@@ -164,7 +164,7 @@
     <!-- תוכן ראשי -->
     <div id="draftHandoffBanner" class="max-w-3xl mx-auto px-4" aria-live="polite"></div>
     <main id="app" class="max-w-3xl mx-auto p-4"></main>
-    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v433 איחוד לשלט אחד</div>
+    <div id="verBadge" class="fixed bottom-1 left-2 text-[10px] font-black text-slate-300 z-[45] pointer-events-none select-none">v434 מוצרים בשלט מאוחד</div>
 
     <!-- כפתור סיום הזמנה (צף) -->
     <div id="cartWrap" class="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none px-4 z-20">
@@ -734,7 +734,7 @@ const draftHandoffs = {}, handoffFinalizing = {}, handoffFinishPlans = {};
 let handoffApplying = false, handoffUserEdit = false, receiptFinalizing = false;
 let localReceivingFinalizer = null, receiptLocalEpoch = 0, qtyReceiptEpoch = null, scanReceiptEpoch = null, scannerEpoch = 0;
 let orderDraftId = null, orderDraftNote = '';
-const APP_VERSION = '433'; // איחוד לשלט אחד
+const APP_VERSION = '434'; // מוצרים בשלט מאוחד
 // v398: תווית הגרסה ביומן הפעולות ובקובץ הגיבוי (עד כאן מחרוזת קבועה שנשארה 'v396_second_strong_read')
 const APP_VERSION_LABEL = 'v' + APP_VERSION + '_line_clear';
 let receiptAnalysisCache = null, receiptAnalysisPending = null;
@@ -26190,7 +26190,7 @@ function combinedSignInfo(combined, list) {
         (g.cost == null ? '—' : '₪' + fmtMoney(g.cost)) + '</td></tr>').join('') +
     '</tbody></table>' +
     (!combined.basis ? '<div class="text-xs text-amber-900">חסרה עלות למוצר. הזן מחיר ידנית.</div>' : '') +
-    '<details class="mt-1"><summary class="cursor-pointer text-xs font-bold text-blue-700 py-1">מוצרים וברקודים</summary>' + list + '</details></div>';
+    list + '</div>';
 }
 function signEditCard(s, idx) {
   const prods = signProductsFor(s);
@@ -26198,8 +26198,9 @@ function signEditCard(s, idx) {
   // v248: רשימת מוצרי המבצע גלויה בזמן עריכת הכותרת — כדי לדעת איך לנסח אותה.
   // תצוגה בלבד; לא משנה את המוצרים שבשלט.
   const prodListHtml = prods.length
-    ? '<div class="mb-2 rounded-lg border border-slate-200 bg-slate-50 p-2 max-h-28 overflow-y-auto">' +
-        '<div class="text-[10px] font-black text-slate-400 mb-1"><i class="fa-solid fa-basket-shopping"></i> המוצרים במבצע — לעזרה בניסוח הכותרת</div>' +
+    ? '<div data-sign-products class="rounded-lg border border-slate-200 bg-slate-50 p-2 ' + (s.combined ? 'mt-2 break-words' : 'mb-2 max-h-28 overflow-y-auto') + '">' +
+        (s.combined ? '<div class="text-xs font-black text-blue-950 mb-1">מוצרים וברקודים</div>' :
+          '<div class="text-[10px] font-black text-slate-400 mb-1"><i class="fa-solid fa-basket-shopping"></i> המוצרים במבצע — לעזרה בניסוח הכותרת</div>') +
         prods.map(p =>
           '<div class="text-[11px] font-bold text-slate-700 leading-snug">• ' + htmlEscape(p.name || p.barcode || '(ללא שם)') +
           (p.name && p.barcode ? ' <span class="text-slate-400 font-normal">· ' + htmlEscape(p.barcode) + '</span>' : '') +

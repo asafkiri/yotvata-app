@@ -339,13 +339,25 @@ test('איחוד רק לשלט — עלויות אחרי הנחה, ברקודי�
     assert.equal(s.signs[0].validUntil, '18.10.2026');
     assert.equal(await a.role('sign-kind', '[data-kind="pct"]').count(), 0);
     assert.deepEqual(await a.page.evaluate(() => window.t.codes()), codes);
+    const list = a.page.locator('#app [data-sign-products]');
+    const checkProductList = async () => {
+      assert.ok(await list.isVisible());
+      assert.ok(await list.evaluate(el => !el.closest('details') && el.scrollHeight <= el.clientHeight));
+      const text = await list.innerText();
+      for (const p of original.products.slice(0, 5)) {
+        assert.ok(text.includes(p.name) && text.includes(p.barcode));
+      }
+    };
+    await checkProductList();
     await a.role('sign-apply-rec').click();
     assert.equal((await a.state()).signs[0].price, '13.9'); // max(10 × 0.9, 12 × 0.6) = 9
     await a.role('sign-kind', '[data-kind="bundle"]').click();
+    await checkProductList();
     assert.equal((await a.state()).signs[0].price, '');
     await a.role('sign-f', '[data-f="qty"]').fill('2');
     await a.role('sign-apply-rec').click();
     assert.equal((await a.state()).signs[0].price, '26.9');
+    await checkProductList();
     await a.role('sign-with-barcodes').click();
     assert.deepEqual(await a.page.evaluate(() => window.t.stripCodes()), codes);
     await layoutBtn(a, L1).click();
